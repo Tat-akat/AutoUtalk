@@ -1,0 +1,209 @@
+# AutoUtalk
+
+把 Utalk / 优学院「视听实训平台」的口语课自动跑完：**合成人声 → 推流评测 → 提交成绩 → 标记课时**，并给出可复核的历史记录。
+
+三种形态同一个内核：
+
+| 形态 | 入口 | 适合 |
+|---|---|---|
+| **CLI** | `node autorun.mjs` | 一次性跑完、脚本化 |
+| **控制台 + 浏览器插件** | `一键部署.bat` → `http://127.0.0.1:8787` | 想边看页面边点按钮 |
+| **AutoUtalk Studio** | `dist-studio\utalk-studio.exe`（2.2 MB，单文件） | 多账号、多环境、要界面和表格 |
+
+> 仅用于自己的账号与自己已选课程的学习辅助。成绩由平台语音评测服务真实打分，不是伪造分数。
+
+---
+
+## 特性
+
+- **三类口语题全覆盖**
+  - 短文朗读 / 逐句跟读 → 直接朗读原文（>15 词自动按段落型评测）
+  - 个人陈述 → 题干 + 课程范文参考；只有图片时用该组自带范文
+  - 双人互动 → 只念自己那半边台词，逐轮评测取均值
+- **选择题自动纠错**：先按答案表提交，服务端回传的 `answers` 就是标准答案，错了自动重提
+- **纯内容课时**：学习目标 / 视频直接标记 `pass=1, pass2=1`（不播放视频）
+- **离线语音合成**：默认 Windows 内置 SAPI（Zira / Huihui），零 API 费用；`--tts mimo` 可换云端音色
+- **AI 兜底**：只有"要现场编答案"的题才调模型（OpenAI 兼容接口），朗读题永不调
+- **真实评测**：音频按 16 kHz/16-bit 单声道 PCM 推流到 clio 语音服务，拿回 fluency / accuracy / completeness
+- **低分重试**：低于阈值自动放慢语速重合成重评，取最高分
+- **断点续跑**：每题落盘 `results/<gid>.json`，断网不丢分；已通过组自动跳过
+- **多账号隔离**：`UTALK_HOME` 指向不同目录 = 完全独立（cookie / 答案表 / 缓存 / 历史）
+- **历史表格**：Studio 与 Node 控制台都按题记录组、题型、得分、提交时间
+
+---
+
+## 快速开始
+
+### A. 控制台 + 浏览器插件（推荐先试这个）
+
+```powershell
+# 1) 双击 utalk\部署\一键部署.bat（会自动找/下载 Node、检查 cookie、起服务、生成启动器）
+#    或手动：
+cd utalk
+node login.mjs          # 弹出浏览器 → 登录 → 关掉浏览器，cookie 落盘
+node server.mjs 8787    # 控制台
+```
+
+- 打开 <http://127.0.0.1:8787>：左侧 55 组清单（✓/○、均分），顶部「跑当前章 / 全部未完成 / 停止」，右侧实时日志
+- 插件：`edge://extensions` → 开发人员模式 → 加载解压缩的扩展 → 选 `utalk\extension`
+  → 打开任意课时页，右下角出现面板：「跑当前组」「跑当前章」「全部未完成」「停止」+ 状态灯 + 日志
+- 插件只是遥控器，逻辑全在本地控制台；headless 浏览器不加载扩展，请用普通窗口
+
+### B. AutoUtalk Studio（单文件，自带 Node）
+
+```powershell
+dist-studio\Start Utalk Studio.bat        # 或 utalk-studio.exe --port 8790
+```
+
+首次使用：
+
+1. 右上「＋ 新环境」建一个账号槽（目录名走哈希，中文名不会撞车）
+2. 点「登录」→ 内置拉起浏览器（Edge，可切 lightpanda）→ 在里面登录 → 关掉窗口，cookie 自动入库
+3. 左侧选课时 / 「跑当前章」/「全部未完成」；右上五个指标：当前组 / 当前题目 / 状态 / 最近得分 / 进度
+4. 下方历史表：时间、环境、组、题型、得分、结果
+
+环境彼此独立，可在多个账号之间切换，互不干扰。
+
+### C. 只用 CLI
+
+```powershell
+node utalk\autorun.mjs --list                    # 55 组清单
+node utalk\autorun.mjs --unit u3                 # 跑第二章
+node utalk\autorun.mjs --groups u5g42 --force    # 重做某一组
+node utalk\autorun.mjs                           # 全量（task + 纯内容）
+node utalk\verify.mjs                            # 逐组核对 state / score_avg
+```
+
+常用参数：`--dry --no-submit --no-tts --force --pure-only --no-pure --tts sapi|mimo --voice "Microsoft Zira Desktop" --rate 0 --role A|B --min-score 85 --no-ai --ai-model --ai-base`
+
+---
+
+## AI 配置（可选）
+
+朗读题不需要 AI。个人陈述与双人互动默认也能跑（读题干 / 读课程范文 / 读脚本台词），配了模型才会"自己写答案"。
+
+```powershell
+# 环境变量
+$env:AUTOUTALK_AI_BASE  = 'https://api.openai.com/v1'
+$env:AUTOUTALK_AI_MODEL = 'gpt-4o-mini'
+$env:AUTOUTALK_AI_KEY   = 'sk-...'
+```
+
+或者写文件：`utalk\ai.json`（全局）、`utalk\envs\<env>\ai.json`（单环境，Studio 界面上填的就是它）
+
+```json
+{
+  "base": "https://api.openai.com/v1",
+  "model": "gpt-4o-mini",
+  "key": "sk-...",
+  "header": "authorization",
+  "temperature": 0.7,
+  "maxTokens": 500
+}
+```
+
+- `base` 要含版本段（`/v1`、`/api/paas/v4`、`/compatible-mode/v1`），程序只在其后补 `/chat/completions`
+- `header` 支持 `authorization`（默认）/ `api-key`（如 MiMo）/ `x-api-key`
+- 生成结果缓存进 `<env>\ai_cache.json`，同一题重跑不再计费
+- 调用失败自动回退，不会中断跑课；启动日志会打印 `ai=模型 @ 地址` 或 `ai=off`
+
+| 题 | 无 AI | 有 AI |
+|---|---|---|
+| 短文朗读 / 台词 | 读原文 | 读原文（不调模型） |
+| 个人陈述 | 读题干，只有图时读范文 | 按题干 + 范文生成 90–120 词 |
+| 双人互动 | 读脚本台词 | 按上文逐轮生成 8–25 词 |
+
+---
+
+## 工作原理
+
+```mermaid
+flowchart LR
+  A[登录 cookie] --> B[catalog 55 组]
+  B --> C{tab_type}
+  C -- task --> D[group + summary + 加密 content]
+  D --> E[规划每题：文本 / 类型 / 角色]
+  E --> F[AI 兜底<br/>仅陈述与互动]
+  F --> G[SAPI 或 MiMo 合成]
+  G --> H[ffmpeg → 16k PCM]
+  H --> I[wss speech proxy 推流打分]
+  I --> J[POST v3/submit]
+  J --> K[4 次 user_module 保存]
+  K --> L[progress/v2 state=1 校验]
+  C -- text/video --> M[POST 学习状态 → pass=1]
+  L --> N[历史 jsonl + 表格]
+```
+
+关键技术点：
+
+- **课程 id 必须原样拼进 URL**（`course-v1:Unipus+sxcet4speaking+2017_09` 里的 `:` `+` 不能转义），否则服务端回 `code:2`
+- 成绩内容 AES 加密：`unipus.<hex>` → hex 解码 → AES-128-ECB，key = `"1a2b3c4d" + k`，零填充
+- 鉴权头：`X-CSRFTOKEN`（cookie） + `X-ANNOTATOR-AUTH-TOKEN`（本地 HS256 自签 JWT） + `uni-client-ver: 12040`
+- 语音协议：WebSocket `wss://speech.unipus.cn/speech/proxy/wss`，两帧文本握手 + 20 ms/640 B 的 PCM16 原始帧 + `{"stop":true}`
+- 评测引擎按 `/course/api/v3/clio/rate` 概率选择，rate=100 时固定走 clio
+
+---
+
+## 目录结构
+
+```
+utalk/                     # 内核（Node，零第三方依赖）
+  autorun.mjs              # 主流程：规划 → 合成 → 评测 → 提交 → 校验
+  ai.mjs                   # 只会"写字"的题：个人陈述 / 双人互动
+  tts_eval.mjs             # TTS → 16k PCM → 评测，含缓存与低分重试
+  sapi_tts.mjs             # Windows SAPI 合成（离线）
+  clio_eval.mjs            # 语音评测 WebSocket 客户端
+  utalk_api.mjs            # HTTP 客户端、加密内容解密
+  login.mjs                # CDP 抓 cookie（Edge/Chrome）
+  server.mjs               # 控制台（HTTP + SSE）
+  studio.mjs               # 控制台的 Node 便携版（多环境 UI）
+  verify.mjs               # 全课程核对
+  extension/               # MV3 悬浮面板插件
+  envs/<env>/              # 每个账号：cookies / ai.json / results / catalog / mcq / history
+utalk-studio/              # Rust 版（单 exe，前端内嵌单页）
+  src/{main,ui,store,runner,browser}.rs
+  build.ps1                # 一键构建 + 组装 dist-studio
+dist-studio/               # 构建产物：exe + utalk 脚本 + 内置 node.exe
+```
+
+---
+
+## 从源码构建 Studio
+
+需要 Rust。**没有 MSVC 也能编**（本机就是这样编的）：
+
+```powershell
+# 1) 装 rustup + gnu 宿主 toolchain（msvc 宿主编不了 build script）
+winget install Rustlang.Rustup
+rustup toolchain install stable-x86_64-pc-windows-gnu
+
+# 2) 装 LLVM-MinGW（含 x86_64-w64-mingw32-clang）
+#    https://github.com/mstorsjo/llvm-mingw/releases
+
+# 3) 构建（脚本会自动检测 cargo，缺了就下载 rustup-init）
+cd utalk-studio
+.\build.ps1 -Toolchain stable-x86_64-pc-windows-gnu `
+            -MingwDir C:\Tools\llvm-mingw\llvm-mingw-20261117-ucrt-x86_64\bin
+```
+
+产物在 `dist-studio\`：exe 2.2 MB（静态 CRT，无 DLL 依赖）+ `utalk\` 脚本 + `runtime\node.exe`。
+
+> LLVM-MinGW 的 sysroot 没有 libgcc，需要把 `libunwind.a` 复制成 `libgcc.a` / `libgcc_eh.a`，否则链接报 `unable to find library -lgcc_eh`。
+
+---
+
+## 限制
+
+- **登录要人来一次**：SSO 有图形验证码，程序只负责抓取登录后的 cookie（有效期约 7 天）
+- **视频不解析内容**：纯内容课时只标记已学；选择题答案来自答案表 + 服务端回传纠正
+- **不伪造分数**：走平台真实评测接口，分数取决于合成语音的质量
+- **串行执行**：同时只跑一个任务，避免触发限流与语音服务断连
+- **仅在 Windows 上验证**：SAPI、`taskkill`、Edge 路径都是 Windows 实现；Node 内核理论可移植
+
+## 数据与隐私
+
+`cookies.json`（会话）、`ai.json`（密钥）、`envs/`、`tts/`、`results/` 全部只存在本地，已在 `.gitignore` 中排除。请勿把它们提交到公开仓库。
+
+## License
+
+MIT
