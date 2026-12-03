@@ -1,0 +1,28 @@
+# 运行期数据 / 密钥
+utalk/cookies.json
+utalk/ai.json
+utalk/ai_cache.json
+utalk/envs/
+utalk/tts/
+utalk/results/
+utalk/run_report.json
+utalk/run.log
+utalk/run.err
+utalk/*.log
+utalk/*.wav
+utalk/*.pcm
+utalk/部署/.browser-utalk/
+utalk/部署/打开Utalk(带插件).bat
+dist-studio/
+
+# 构建产物
+target/
+runtime/
+node_modules/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
