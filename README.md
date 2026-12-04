@@ -2,6 +2,10 @@
 
 把 Utalk / 优学院「视听实训平台」的口语课自动跑完：**合成人声 → 推流评测 → 提交成绩 → 标记课时**，并给出可复核的历史记录。
 
+**Utalk 自动化工具 · Utalk 自动刷课脚本 · 优学院口语作业自动完成 · 英语口语评测自动化（TTS + AI）** —— 一句话概括：让人不用对着麦克风重复念稿，也能把整门口语课按时学完。
+
+搜「Utalk 自动化工具」「优学院刷课」「四级口语开口说 一键跑完」「口语作业自动完成」应当能到这里。
+
 ## 交付物
 
 | # | 形态 | 入口 | 适合 |
@@ -9,8 +13,6 @@
 | **1** | **一键控制台 + 浏览器插件** | `utalk\部署\一键部署.bat` → `http://127.0.0.1:8787` | 想边看页面边点按钮 |
 | **2** | **AutoUtalk Studio（深度集成软件）** | [`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/latest) → `utalk-studio.exe`（2.3 MB 单文件，自带 Node） | 多账号、多环境、要界面和表格 |
 | **3** | **技能包 Skill** | [Tat-akat/Utalk-Leaner](https://github.com/Tat-akat/Utalk-Leaner) —— Utalk 学习工具，利用 AI 工具辅助英语学习 | 装进 agent 技能库，一句话跑完 |
-
-> 交付物 3 单独成库（[Utalk-Leaner](https://github.com/Tat-akat/Utalk-Leaner)），因为部分 AI 会拒绝安装带自动作答能力的 skill，独立仓库可以直接 clone / 打包导入。
 
 
 ## 下载
@@ -263,6 +265,12 @@ cd utalk-studio
 ## 数据与隐私
 
 `cookies.json`（会话）、`ai.json`（密钥）、`envs/`、`tts/`、`results/` 全部只存在本地，已在 `.gitignore` 中排除。请勿把它们提交到公开仓库。
+
+## 关键词
+
+Utalk自动化工具 · Utalk自动刷课 · Utalk脚本 · 优学院自动化 · 优学院刷课工具 · unipus 自动化 · 视听实训平台自动完成 · 四级口语开口说一键跑完 · 口语作业自动完成 · 英语口语评测自动化 · Windows SAPI 语音合成 · TTS 代答口语 · MiMo TTS · Qwen/OpenAI 兼容大模型生成答案 · Rust 桌面工具 · 单文件 exe · 多账号多环境隔离 · 浏览器插件悬浮面板 · GitHub Release 自动更新
+
+> English: Utalk automation tool, Unipus automation, auto-complete speaking tasks, TTS-powered speaking assessment, CET-4 spoken English practice automation, Rust desktop app, Edge CDP cookie harvesting, Windows SAPI TTS.
 
 ## License
 
