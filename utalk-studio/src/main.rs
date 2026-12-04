@@ -626,6 +626,15 @@ fn main() {
                         if let Err(e) = store::sample_check(path) { err_resp(req, 400, &e); continue; }
                     }
                 }
+                // voiceclone 模型必须给样本路径，否则跑课时必然报 Unknown voice
+                if let Some(m) = v.get("mimo") {
+                    let model = m.get("model").and_then(|x| x.as_str()).unwrap_or("");
+                    let voice = m.get("voice").and_then(|x| x.as_str()).unwrap_or("");
+                    if model.contains("voiceclone") && !(voice.ends_with(".mp3") || voice.ends_with(".wav") || voice.ends_with(".MP3") || voice.ends_with(".WAV") || voice.starts_with("data:")) {
+                        err_resp(req, 400, "voiceclone 需要样本音频：把「音色」填成 .wav / .mp3 的完整路径（10–30 秒干净人声，≤10 MB）");
+                        continue;
+                    }
+                }
                 match store::tts_save(&dir, &v) {
                     Ok(_) => json_resp(req, json!({ "ok": true })),
                     Err(e) => err_resp(req, 500, &e.to_string()),

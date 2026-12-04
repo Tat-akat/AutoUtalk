@@ -74,17 +74,30 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
 </div>
 <div id="aibar">
   <span class="tag">语音合成</span>
-  <select id="ttsProvider" onchange="ttsProv()" style="font-size:12px;padding:4px 6px">
-    <option value="sapi">Windows 内置 (SAPI)</option>
-    <option value="mimo">MiMo TTS</option>
-    <option value="openai">OpenAI 兼容</option>
+  <select id="ttsProvider" onchange="ttsProv()" style="font-size:12px;padding:4px 6px"
+    title="选择语音合成后端：&#10;• Windows 内置 (SAPI)：离线、零密钥、免费，用系统装的中/英文语音，音质一般但最稳&#10;• MiMo TTS：小米开放平台，支持预置音色、文本设计音色、音频样本克隆，需 API Key&#10;• OpenAI 兼容：任何 /audio/speech 接口（OpenAI、Fish Audio、本地 TTS 网关…），需 base+model+voice+key">
+    <option value="sapi" title="Windows 内置语音（SAPI5）。不需要联网和 Key，用系统里已安装的语音，默认 Microsoft Zira Desktop（英文女声）。配置：选这个后端 → 音色填系统语音名（如 Microsoft Zira Desktop / Microsoft David Desktop）→ 保存。缺点：音色少、机械感，SAPI 没有英文语音时会静默回退导致分数偏低。">Windows 内置 (SAPI)</option>
+    <option value="mimo" title="小米 MiMo TTS。三种模型：&#10;• mimo-v2.5-tts —— 预置音色（Chloe / Mia / Milo / Dean / 冰糖 / 茉莉 / 苏打 / 白桦），英文题推荐 Chloe&#10;• mimo-v2.5-tts-voicedesign —— 用一句话描述音色，模型现场设计（不支持预置音色）&#10;• mimo-v2.5-tts-voiceclone —— 传一段 mp3/wav 样本（≤10 MB）克隆音色&#10;配置：选这个后端 → 选模型 → 填音色或样本路径 → Key 填 MiMo API Key（sk-…，也可留空沿用已保存的）→ 保存。接口默认 https://api.xiaomimimo.com/v1。">MiMo TTS</option>
+    <option value="openai" title="任何 OpenAI 兼容的语音合成接口（POST {base}/audio/speech，返回音频二进制）。&#10;配置：选这个后端 → 模型填服务商的 TTS 模型名（如 gpt-4o-mini-tts）→ 音色填 voice 名（alloy / nova / echo…）→ Key 填该服务的密钥 → 保存。&#10;base 由 tts.json 的 openai.base 决定（默认 https://api.openai.com/v1），本地网关可在 tts.json 里改。">OpenAI 兼容</option>
   </select>
-  <input id="ttsModel" placeholder="模型（mimo: mimo-v2.5-tts / -voiceclone）" style="width:250px">
-  <input id="ttsVoice" placeholder="音色（Chloe / 冰糖 / Zira）或克隆样本路径 *.wav" style="flex:1;min-width:240px">
-  <input id="ttsKey" placeholder="API Key（可留空沿用）" type="password" style="width:200px">
-  <button onclick="saveTTS()">保存</button>
+  <select id="ttsModelSel" onchange="ttsModel()" style="font-size:12px;padding:4px 6px;width:230px"
+    title="MiMo 的合成模型：&#10;• mimo-v2.5-tts：用预置音色说话，最省事，英文题用 Chloe&#10;• mimo-v2.5-tts-voicedesign：用自然语言描述你想要的声音，由模型设计音色（user 消息里写描述）&#10;• mimo-v2.5-tts-voiceclone：上传/指定一段真实录音当音色，克隆出同一个人声（推荐先剪 10–30 秒干净人声；只支持 mp3/wav；Base64 后 ≤10 MB）&#10;选 voiceclone 后，「音色」一栏要填样本文件的完整路径。">
+    <option value="mimo-v2.5-tts" title="预置音色模型：直接用官方音色（Chloe / Mia / Milo / Dean / 冰糖 / 茉莉 / 苏打 / 白桦），无需样本。配置：音色栏填音色名，如 Chloe。">mimo-v2.5-tts（预置音色）</option>
+    <option value="mimo-v2.5-tts-voicedesign" title="音色设计模型：不给样本，用一句自然语言描述生成音色，例如「温柔的女声，语速偏慢，美式发音」。配置：音色栏可留空；描述写在 tts.json 的 mimo.style 里（或 --style 参数），程序会作为 user 消息发给模型。">mimo-v2.5-tts-voicedesign（文本设计音色）</option>
+    <option value="mimo-v2.5-tts-voiceclone" title="音色克隆模型：传一段参考音频，克隆成同一个声音来说目标文本。&#10;配置步骤：&#10;1) 准备 10–30 秒干净人声，存成 .wav 或 .mp3（≤10 MB，无背景音乐）&#10;2) 「音色」栏填完整路径，例如 C:\samples\me.wav&#10;3) Key 填 MiMo API Key → 保存（界面会显示「克隆音色 · me.wav · 53 KB」）&#10;4) 跑课时日志确认 tts=mimo · voiceclone · me.wav&#10;原理：程序把样本转成 data:audio/wav;base64,… 填进 audio.voice。">mimo-v2.5-tts-voiceclone（音频样本克隆）</option>
+  </select>
+  <input id="ttsModel" placeholder="模型（OpenAI 兼容：gpt-4o-mini-tts）" style="width:230px;display:none"
+    title="OpenAI 兼容后端的 TTS 模型名，例如 gpt-4o-mini-tts / tts-1 / fish-speech-1.5。填服务商文档里的模型 ID。">
+  <input id="ttsVoice" placeholder="音色（Chloe / 冰糖 / Zira）或克隆样本路径 *.wav" style="flex:1;min-width:240px"
+    title="音色 / 样本路径：&#10;• SAPI：系统语音名，如 Microsoft Zira Desktop&#10;• MiMo 预置模型：Chloe / Mia / Milo / Dean / 冰糖 / 茉莉 / 苏打 / 白桦&#10;• MiMo voiceclone：样本音频的完整路径（C:\samples\me.wav；mp3/wav；≤10 MB）&#10;• OpenAI 兼容：服务商的 voice 名，如 alloy / nova">
+  <input id="ttsKey" placeholder="API Key（可留空沿用）" type="password" style="width:200px"
+    title="该后端的密钥：&#10;• SAPI 不需要&#10;• MiMo：小米开放平台 API Key（sk-…），也可用环境变量 XIAOMI_API_KEY&#10;• OpenAI 兼容：服务商密钥&#10;留空表示沿用已保存的 Key（只存在本机 环境目录\tts.json）。">
+  <button onclick="saveTTS()" title="把当前选择写入 环境目录\tts.json：provider、模型、音色/样本路径、Key。保存时会先校验克隆样本是否存在、格式（mp3/wav）与大小（≤10 MB），失败会在右侧红字说明。">保存</button>
+  <span class="tag" style="cursor:help;background:#1d2733"
+    title="怎么配：&#10;1) 选后端（SAPI 免配置；MiMo 需 Key；OpenAI 兼容需 base 可写 tts.json）&#10;2) MiMo 选模型：预置音色 / 文本设计 / 样本克隆&#10;3) 填音色或样本路径、填 Key&#10;4) 保存 → 右侧显示当前生效配置&#10;5) 跑任意课时，日志首行会打印 tts=…&#10;配置文件：&lt;环境&gt;\tts.json；模板 utalk\tts.example.json；命令行等价参数 --tts / --tts-model / --tts-clone / --tts-base / --tts-key">?</span>
   <span id="ttsState" style="color:#6f7d8c">—</span>
 </div>
+<div id="ttsHint" style="padding:0 14px 6px;color:#5c6a78;font-size:11px;background:#0f141a;border-bottom:1px solid #232c36">—</div>
 <main>
   <section class="col">
     <div class="bar"><input id="filter" placeholder="筛选任务…" oninput="render()" style="flex:1">
@@ -283,23 +296,58 @@ async function ttsLoad(){
     const t=await api('/api/tts?env='+curEnv());
     $('ttsProvider').value=t.provider||'sapi';
     const m=t.mimo||{},o=t.openai||{},s=t.sapi||{};
-    if((t.provider||'sapi')==='openai'){$('ttsModel').value=o.model||'';$('ttsVoice').value=o.voice||'';$('ttsKey').placeholder=o.hasKey?('已保存 '+o.keyMask+'（留空不改）'):'API Key';}
-    else if(t.provider==='mimo'){$('ttsModel').value=m.model||'';$('ttsVoice').value=m.voice||'';$('ttsKey').placeholder=m.hasKey?('已保存 '+m.keyMask+'（留空不改）'):'MiMo API Key';}
-    else {$('ttsModel').value='';$('ttsVoice').value=s.voice||'';$('ttsKey').placeholder='SAPI 不需要 Key';}
+    if((t.provider||'sapi')==='openai'){$('ttsModelSel').style.display='none';$('ttsModel').style.display='';$('ttsModel').value=o.model||'';$('ttsVoice').value=o.voice||'';$('ttsKey').placeholder=o.hasKey?('已保存 '+o.keyMask+'（留空不改）'):'API Key';}
+    else if(t.provider==='mimo'){$('ttsModelSel').style.display='';$('ttsModel').style.display='none';$('ttsModelSel').value=m.model||'mimo-v2.5-tts';$('ttsVoice').value=m.voice||'';$('ttsKey').placeholder=m.hasKey?('已保存 '+m.keyMask+'（留空不改）'):'MiMo API Key';}
+    else {$('ttsModelSel').style.display='none';$('ttsModel').style.display='none';$('ttsVoice').value=s.voice||'';$('ttsKey').placeholder='SAPI 不需要 Key';}
     $('ttsKey').value='';
     let msg='';
-    if(t.provider==='sapi') msg='Windows 内置语音 · 不联网';
+    if(t.provider==='sapi') msg='Windows 内置语音 · 不联网 · 零密钥';
     else if(t.provider==='mimo') msg=t.clone?('克隆音色 · '+t.sample):('MiMo · '+(m.model||''));
     else msg='OpenAI 兼容 · '+(o.model||'');
     if(t.sample&&String(t.sample).startsWith('!')){$('ttsState').textContent=t.sample; $('ttsState').style.color='#e08b7a';}
     else {$('ttsState').textContent=msg+'（保存后生效）'; $('ttsState').style.color='#8b98a8';}
+    ttsProv();
   }catch(e){}
 }
+const TTS_HINTS={
+  sapi:'SAPI：离线免费，音色用系统语音名（Microsoft Zira Desktop / Microsoft David Desktop）。系统没有英文语音会静默回退，分数会掉 —— 这种情况改用 MiMo。',
+  'mimo-v2.5-tts':'mimo-v2.5-tts：预置音色，最省事。英文口语题推荐 Chloe（女声）/ Milo（男声），中文可用 冰糖、苏打。配置：音色填音色名 + 填 MiMo Key → 保存。',
+  'mimo-v2.5-tts-voicedesign':'voicedesign：不给样本，用一句话描述想要的声音（如「温柔女声、语速偏慢、美式发音」）。描述写在 tts.json 的 mimo.style 或命令行 --style；音色栏可留空。',
+  'mimo-v2.5-tts-voiceclone':'voiceclone：音色栏填一段真实录音的完整路径（C:\\samples\\me.wav，mp3/wav，≤10 MB，10–30 秒干净人声最佳）。保存后状态显示「克隆音色 · me.wav · 53 KB」，跑课日志为 tts=mimo · voiceclone · me.wav。',
+  openai:'OpenAI 兼容：模型填服务商的 TTS 模型（gpt-4o-mini-tts 等），音色填 voice 名（alloy/nova…），Key 填该服务密钥；base 在 tts.json 的 openai.base 改。',
+};
 function ttsProv(){
   const p=$('ttsProvider').value;
-  if(p==='sapi'){$('ttsModel').value='';$('ttsVoice').placeholder='音色（Microsoft Zira Desktop）';}
-  else if(p==='mimo'){$('ttsModel').value=$('ttsModel').value||'mimo-v2.5-tts';$('ttsVoice').placeholder='Chloe / 冰糖 … 或克隆样本 C:\\samples\\me.wav';}
-  else {$('ttsModel').value=$('ttsModel').value||'gpt-4o-mini-tts';$('ttsVoice').placeholder='alloy / nova …';}
+  const hint=$('ttsHint'), vm=$('ttsModelSel'), vi=$('ttsModel');
+  if(p==='sapi'){
+    vm.style.display='none';vi.style.display='none';
+    $('ttsVoice').placeholder='音色（Microsoft Zira Desktop / Microsoft David Desktop）';
+    $('ttsVoice').title='SAPI 音色：填系统已安装的语音名。英文题用 Microsoft Zira Desktop（女）/ Microsoft David Desktop（男）；中文用 Microsoft Huihui Desktop。';
+    hint.textContent=TTS_HINTS.sapi;
+  } else if(p==='mimo'){
+    vm.style.display='';vi.style.display='none';
+    ttsModel();
+  } else {
+    vm.style.display='none';vi.style.display='';
+    if(!vi.value) vi.value='gpt-4o-mini-tts';
+    $('ttsVoice').placeholder='音色（alloy / nova / echo …）';
+    $('ttsVoice').title='OpenAI 兼容后端的 voice 名，例如 alloy / nova / shimmer（OpenAI），或服务商自定义的声音 ID。';
+    hint.textContent=TTS_HINTS.openai;
+  }
+}
+function ttsModel(){
+  const model=$('ttsModelSel').value, hint=$('ttsHint'), vi=$('ttsVoice');
+  if(model==='mimo-v2.5-tts-voiceclone'){
+    vi.placeholder='克隆样本路径 C:\\samples\\me.wav（mp3/wav，≤10 MB）';
+    vi.title='voiceclone 需要样本音频：填 mp3/wav 的完整路径（10–30 秒干净人声最佳，≤10 MB）。程序会转成 data:audio/wav;base64,… 传给 MiMo。点保存会先校验文件。';
+  } else if(model==='mimo-v2.5-tts-voicedesign'){
+    vi.placeholder='音色描述（可留空，写在 tts.json 的 mimo.style）';
+    vi.title='voicedesign 不用样本：这里可留空；声音描述写在 tts.json 的 mimo.style（或 --style），作为 user 消息发给模型。';
+  } else {
+    vi.placeholder='音色（Chloe / Mia / Milo / Dean / 冰糖 …）';
+    vi.title='预置音色：Chloe（英文女）/ Mia（英文女）/ Milo（英文男）/ Dean（英文男）/ 冰糖、茉莉（中文女）/ 苏打、白桦（中文男）。';
+  }
+  hint.textContent=TTS_HINTS[model]||'';
 }
 async function saveTTS(){
   const p=$('ttsProvider').value;
@@ -307,10 +355,11 @@ async function saveTTS(){
   if(p==='sapi') body.sapi={voice:$('ttsVoice').value.trim()};
   else if(p==='mimo'){
     const v=$('ttsVoice').value.trim();
-    const clone=/\.(mp3|wav)$/i.test(v);
-    body.mimo={model:$('ttsModel').value.trim()||(clone?'mimo-v2.5-tts-voiceclone':'mimo-v2.5-tts'),voice:v};
+    const model=$('ttsModelSel').value||'mimo-v2.5-tts';
+    if(model.includes('voiceclone')&&!/\.(mp3|wav)$/i.test(v)){$('ttsState').textContent='选 voiceclone 时「音色」要填样本音频的完整路径（.wav/.mp3）';$('ttsState').style.color='#e08b7a';return}
+    body.mimo={model,voice:v};
     const k=$('ttsKey').value.trim(); if(k) body.mimo.key=k;
-    if(clone) $('ttsState').textContent='检查样本…';
+    if(model.includes('voiceclone')) $('ttsState').textContent='检查样本…';
   } else {
     body.openai={model:$('ttsModel').value.trim(),voice:$('ttsVoice').value.trim()};
     const k=$('ttsKey').value.trim(); if(k) body.openai.key=k;
