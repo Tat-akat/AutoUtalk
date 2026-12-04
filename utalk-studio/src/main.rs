@@ -169,7 +169,10 @@ fn main() {
                 let (ok, exp) = browser::env_login_status(&dir);
                 let busy = login_busy.lock().map(|m| m.contains(&env)).unwrap_or(false);
                 let msg = login_msg.lock().ok().and_then(|m| m.get(&env).cloned()).unwrap_or_default();
-                json_resp(req, json!({ "ok": true, "logged": ok, "expire": exp, "busy": busy, "msg": msg }));
+                let ck = store::cookies(&dir);
+                let open_id = ck.get("openId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let user_id = ck.get("userId").cloned().unwrap_or(Value::Null);
+                json_resp(req, json!({ "ok": true, "logged": ok, "expire": exp, "busy": busy, "msg": msg, "openId": open_id, "userId": user_id }));
             }
             (Method::Post, "/api/run") => {
                 let v = body_of(&mut req);
