@@ -45,7 +45,15 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
   <button onclick="run({unit:curUnit})">跑当前章</button>
   <button onclick="run({all:true})">全部未完成</button>
   <button class="ghost" onclick="stop()">停止</button>
+  <button class="ghost" onclick="checkUpdate()" id="updBtn">检查更新</button>
 </header>
+<div id="aibar">
+  <span class="tag">课程</span>
+  <span id="courseName" style="color:#c6d2de;min-width:120px">—</span>
+  <input id="courseUrl" placeholder="粘贴课程/课时链接（浏览器地址栏整条）" style="flex:1;min-width:260px">
+  <button onclick="setCourse()">切换课程</button>
+  <span id="courseState" style="color:#6f7d8c"></span>
+</div>
 <div id="aibar">
   <span class="tag">AI</span>
   <input id="aiBase" placeholder="接口地址 例如 https://api.openai.com/v1">
@@ -88,8 +96,40 @@ async function boot(){
   if(!envs.length){await api('/api/envs/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'默认账号'})});return boot()}
   const saved=localStorage.getItem('env')||envs[0].id;
   $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?' (过期)':''}</option>`).join('');
-  $('env').onchange=()=>{localStorage.setItem('env',$('env').value);refresh(true);aiLoad()};
-  refresh(true);aiLoad();setInterval(refresh,1600);
+  $('env').onchange=()=>{localStorage.setItem('env',$('env').value);refresh(true);aiLoad();courseLoad()};
+  refresh(true);aiLoad();courseLoad();setInterval(refresh,1600);
+}
+async function courseLoad(){
+  if(!curEnv())return;
+  try{
+    const c=await api('/api/course?env='+curEnv());
+    $('courseName').textContent=c.name||(c.courseId||'').replace('course-v1:','');
+    $('courseState').textContent=c.courseId?('classId '+c.classId):'';
+  }catch(e){}
+}
+async function setCourse(){
+  const u=$('courseUrl').value.trim();
+  if(!u)return;
+  $('courseState').textContent='读取目录…';
+  const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})});
+  if(r.ok){$('courseUrl').value='';$('courseState').textContent='已切换 · '+r.units+' 个单元';await courseLoad();refresh(true)}
+  else{$('courseState').textContent=r.error||'切换失败'}
+}
+async function checkUpdate(){
+  $('updBtn').textContent='检查中…';
+  try{
+    const r=await api('/api/update/check');
+    $('updBtn').textContent='检查更新';
+    if(!r.ok){alert(r.error||'检查失败');return}
+    if(!r.newer){alert('已是最新版本 v'+r.current);return}
+    const sz=r.size?(' · '+(r.size/1048576).toFixed(1)+' MB'):'';
+    if(confirm('发现新版本 v'+r.latest+'（当前 v'+r.current+'）'+sz+'\n\n'+(r.notes||'').slice(0,400)+'\n\n现在下载并更新？应用会自动重启。')){
+      $('updBtn').textContent='更新中…';
+      const a=await api('/api/update/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:r.url,tag:r.tag})});
+      if(!a.ok){$('updBtn').textContent='检查更新';alert(a.error||'更新失败')}
+      else{$('state').textContent='正在重启…';document.body.innerHTML='<div style="padding:40px;font-size:16px">更新完成，应用正在重启…</div>'}
+    }
+  }catch(e){$('updBtn').textContent='检查更新'}
 }
 async function aiLoad(){
   if(!curEnv())return;
@@ -112,7 +152,7 @@ function curEnv(){return $('env').value}
 async function refresh(reset){
   if(!curEnv())return;
   const st=await api('/api/login/status?env='+curEnv());
-  $('loginInfo').textContent=st.logged?('已登录 · 到期 '+new Date(st.expire*1000).toLocaleDateString()):(st.busy?'等待登录…':'未登录');
+  $('loginInfo').textContent=st.logged?('已登录 · 到期 '+new Date(st.expire*1000).toLocaleDateString()):(st.busy?('等待登录… '+(st.msg||'')):(st.msg||'未登录'));
   if(reset){const g=await api('/api/groups?env='+curEnv());units=g.units||[];render();const h=await api('/api/history?env='+curEnv());renderHist(h.rows||[]);since=0}
   const l=await api('/api/log?env='+curEnv()+'&since='+since);
   if(l.lines&&l.lines.length){$('log').textContent+=(l.lines.join('\n')+'\n');since=l.total;$('log').scrollTop=$('log').scrollHeight;parse(l.lines)}

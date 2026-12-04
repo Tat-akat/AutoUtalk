@@ -1,5 +1,6 @@
 // 本地控制台（单进程）：一个 http 服务 + 极简页面，多环境（多账号）互不干扰。
 mod browser;
+mod course;
 mod runner;
 mod store;
 mod ui;
@@ -8,6 +9,20 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tiny_http::{Header, Method, Response, Server};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const REPO: &str = "Tat-akat/AutoUtalk";
+
+fn ver_gt(a: &str, b: &str) -> bool {
+    let pa: Vec<i64> = a.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    let pb: Vec<i64> = b.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    for i in 0..pa.len().max(pb.len()) {
+        let x = *pa.get(i).unwrap_or(&0);
+        let y = *pb.get(i).unwrap_or(&0);
+        if x != y { return x > y; }
+    }
+    false
+}
 
 fn cors(extra: Vec<Header>) -> Vec<Header> {
     let mut v = vec![
@@ -117,8 +132,15 @@ fn main() {
                 if busy { json_resp(req, json!({ "ok": true, "busy": true })); continue; }
                 if let Ok(mut m) = login_busy.lock() { m.push(env.clone()); }
                 let (lb, lm, e2, d2) = (login_busy.clone(), login_msg.clone(), env.clone(), dir.clone());
+                let class_id = course::course_of(&dir).1;
                 std::thread::spawn(move || {
-                    let msg = match browser::login(&d2, 300) {
+                    if let Ok(mut m) = lm.lock() { m.insert(e2.clone(), "正在启动浏览器…".into()); }
+                    let rep_lm = lm.clone();
+                    let rep_env = e2.clone();
+                    let report = move |msg: &str| {
+                        if let Ok(mut m) = rep_lm.lock() { m.insert(rep_env.clone(), msg.to_string()); }
+                    };
+                    let msg = match browser::login(&d2, 600, &class_id, &report) {
                         Ok(m) => m,
                         Err(e) => format!("登录失败: {e}"),
                     };
@@ -181,7 +203,7 @@ fn main() {
                     .filter_map(|r| r.get("gid").and_then(|g| g.as_str()).map(|g| (g.to_string(), r.get("score").cloned().unwrap_or(Value::Null))))
                     .collect();
                 let mut units = Vec::new();
-                for u in store::catalog(&dir, &utalk) {
+                for u in course::ensure(&dir, &utalk) {
                     let mut nodes = Vec::new();
                     if let Some(ns) = u.get("nodes").and_then(|c| c.as_array()) {
                         for n in ns {
@@ -211,6 +233,115 @@ fn main() {
                 }
                 json_resp(req, json!({ "ok": true, "units": units }));
             }
+            (Method::Get, "/api/course") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let dir = store::dir_of(&utalk, &env);
+                let (cid, class_id) = course::course_of(&dir);
+                let cfg = course::config(&dir);
+                json_resp(req, json!({
+                    "ok": true,
+                    "courseId": cid,
+                    "classId": class_id,
+                    "name": cfg.get("courseName").cloned().unwrap_or(Value::Null),
+                }));
+            }
+            (Method::Post, "/api/course") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let dir = store::dir_of(&utalk, &env);
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                let input = s(&v, "url");
+                if input.trim().is_empty() { err_resp(req, 400, "请粘贴课程或课时链接"); continue; }
+                let (mut cid, mut class_id) = course::parse_url(&input);
+                // 也允许直接粘贴 course-v1:... 或纯数字 classId
+                if cid.is_empty() && input.trim().starts_with("course-v1:") { cid = input.trim().to_string(); }
+                if class_id.is_empty() && input.trim().chars().all(|c| c.is_ascii_digit()) && !input.trim().is_empty() {
+                    class_id = input.trim().to_string();
+                }
+                if cid.is_empty() && class_id.is_empty() {
+                    err_resp(req, 400, "链接里没找到 course-v1:… 或 cid=…；请在浏览器里打开该课程的任意一个课时，再复制地址栏整条链接");
+                    continue;
+                }
+                if cid.is_empty() || class_id.is_empty() {
+                    let (c0, k0) = course::course_of(&dir);
+                    if cid.is_empty() { cid = c0; }
+                    if class_id.is_empty() { class_id = k0; }
+                }
+                match course::fetch(&dir, &cid, &class_id) {
+                    Ok((units, name)) => {
+                        let _ = course::set_course(&dir, &cid, &class_id, &name);
+                        json_resp(req, json!({ "ok": true, "courseId": cid, "classId": class_id, "name": name, "units": units.len() }));
+                    }
+                    Err(e) => err_resp(req, 400, &e),
+                }
+            }
+            (Method::Get, "/api/update/check") => {
+                let out = std::process::Command::new("curl.exe")
+                    .args(["-sSL", "--max-time", "25", "-H", "Accept: application/vnd.github+json",
+                        "-H", "User-Agent: AutoUtalk", &format!("https://api.github.com/repos/{REPO}/releases/latest")])
+                    .output();
+                match out {
+                    Ok(o) if o.status.success() => {
+                        let body = String::from_utf8_lossy(&o.stdout).to_string();
+                        match serde_json::from_str::<Value>(&body) {
+                            Ok(v) => {
+                                let tag = v.get("tag_name").and_then(|s| s.as_str()).unwrap_or("").to_string();
+                                let latest = tag.trim_start_matches('v').to_string();
+                                let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|a| {
+                                    a.iter().find(|x| x.get("name").and_then(|n| n.as_str()).unwrap_or("").ends_with(".zip"))
+                                        .cloned()
+                                });
+                                json_resp(req, json!({
+                                    "ok": true,
+                                    "current": VERSION,
+                                    "latest": latest,
+                                    "tag": tag,
+                                    "newer": !latest.is_empty() && ver_gt(&latest, VERSION),
+                                    "notes": v.get("body").and_then(|s| s.as_str()).unwrap_or("").chars().take(1200).collect::<String>(),
+                                    "url": asset.as_ref().and_then(|a| a.get("browser_download_url")).cloned().unwrap_or(Value::Null),
+                                    "size": asset.as_ref().and_then(|a| a.get("size")).cloned().unwrap_or(Value::Null),
+                                    "page": v.get("html_url").cloned().unwrap_or(Value::Null),
+                                }));
+                            }
+                            Err(e) => err_resp(req, 502, &format!("GitHub 返回无法解析: {e}")),
+                        }
+                    }
+                    Ok(o) => err_resp(req, 502, &format!("查更新失败: {}", String::from_utf8_lossy(&o.stderr).chars().take(200).collect::<String>())),
+                    Err(e) => err_resp(req, 500, &format!("调用 curl 失败: {e}")),
+                }
+            }
+            (Method::Post, "/api/update/apply") => {
+                let v = body_of(&mut req);
+                let url = s(&v, "url");
+                let tag = { let t = s(&v, "tag"); if t.is_empty() { "latest".to_string() } else { t } };
+                if !url.starts_with("https://") { err_resp(req, 400, "缺少下载地址"); continue; }
+                let upd = base.join("updates");
+                let _ = std::fs::create_dir_all(&upd);
+                let zip = upd.join(format!("{tag}.zip"));
+                let dir = upd.join(&tag);
+                let _ = std::fs::remove_dir_all(&dir);
+                let dl = std::process::Command::new("curl.exe")
+                    .args(["-sSL", "--max-time", "300", "-o", &zip.to_string_lossy(), &url]).output();
+                if !dl.map(|o| o.status.success()).unwrap_or(false) {
+                    err_resp(req, 502, "下载失败（网络或被拦截）");
+                    continue;
+                }
+                let ex = std::process::Command::new("tar.exe")
+                    .args(["-xf", &zip.to_string_lossy(), "-C", &upd.to_string_lossy()]).output();
+                if ex.is_err() { err_resp(req, 500, "解压失败"); continue; }
+                // 压缩包里是一层目录（dist 的内容），挑出真正的根
+                let root_dir = if dir.join("utalk-studio.exe").exists() { dir.clone() }
+                    else { std::fs::read_dir(&dir).ok().and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.join("utalk-studio.exe").exists())).unwrap_or(dir.clone()) };
+                let bat = upd.join("apply.bat");
+                let script = format!(
+                    "@echo off\r\nchcp 65001 >nul\r\ntimeout /t 2 /nobreak >nul\r\ntaskkill /IM utalk-studio.exe /F >nul 2>&1\r\ntimeout /t 1 /nobreak >nul\r\nxcopy /E /I /Y \"{src}\\*\" \"{dst}\\\" >nul\r\nstart \"\" \"{dst}\\utalk-studio.exe\" --port {port}\r\ndel \"%~f0\"\r\n",
+                    src = root_dir.display(), dst = base.display(), port = port);
+                let _ = std::fs::write(&bat, script);
+                let _ = std::process::Command::new("cmd").args(["/C", "start", "", "/MIN", &bat.to_string_lossy()]).spawn();
+                json_resp(req, json!({ "ok": true, "msg": "已下载并解压，应用即将自动重启完成更新", "dir": root_dir.to_string_lossy() }));
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                std::process::exit(0);
+            }
             (Method::Get, "/api/ai") => {
                 let env = query.get("env").cloned().unwrap_or_default();
                 let dir = store::dir_of(&utalk, &env);
@@ -236,7 +367,7 @@ fn main() {
                     Err(e) => err_resp(req, 500, &e.to_string()),
                 }
             }
-            (Method::Get, "/api/health") => json_resp(req, json!({ "ok": true, "name": "utalk-studio", "root": utalk.to_string_lossy() })),
+            (Method::Get, "/api/health") => json_resp(req, json!({ "ok": true, "name": "utalk-studio", "version": VERSION, "root": utalk.to_string_lossy() })),
             _ => err_resp(req, 404, "not found"),
         }
     }

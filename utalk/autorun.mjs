@@ -15,9 +15,17 @@ import { CID, loadCookies, makeClient, decrypt, sleep } from './utalk_api.mjs';
 import { runJobs, evalText, stripHtml } from './tts_eval.mjs';
 import { loadAIConfig, aiReady, aiAnswer, describeAI } from './ai.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-// 多环境：UTALK_HOME 指向某个账号的数据目录（cookies/results/tts/run_report 都落在那里）
+const HERE = dirname(fileURLToPath(import.meta.url));// 多环境：UTALK_HOME 指向某个账号的数据目录（cookies/results/tts/run_report 都落在那里）
 const DATA = process.env.UTALK_HOME ? resolve(process.env.UTALK_HOME) : HERE;
+// 让致命错误在控制台里只显示一行，而不是一坨堆栈（面板/日志里更好读）
+process.on('unhandledRejection', e => {
+  console.error('\nERROR ' + (e && e.message ? e.message : String(e)));
+  process.exit(1);
+});
+process.on('uncaughtException', e => {
+  console.error('\nERROR ' + (e && e.message ? e.message : String(e)));
+  process.exit(1);
+});
 const ROOT = resolve(HERE, '..');
 const TASK_TYPES = new Set(['SentencesToReadPc', 'IndividualPresentationPc', 'RolePlay', 'Questions']);
 const IDLE_MS = 400; // request pacing
@@ -72,8 +80,21 @@ const slug = s => String(s).replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '')
 
 // ---------- catalog ----------
 async function loadCatalog() {
+  const catFile = join(DATA, 'catalog.json');
+  try {
+    const cached = JSON.parse(readFileSync(catFile, 'utf8'));
+    if (cached && cached.courseId === CID && Array.isArray(cached.units) && cached.units.length) return cached.units;
+  } catch { }
   const r = await client.req(`/course/api/course_catalog/${CID}/default/`);
-  if (!r.json || r.json.code !== 0) throw new Error('catalog failed: ' + r.text.slice(0, 200));
+  if (!r.json || r.json.code !== 0) {
+    const msg = (r.json && (r.json.msg || r.json.message)) || r.text.slice(0, 160);
+    const hint = r.status === 401 || /token|权限|登录/i.test(msg)
+      ? '登录态可能已过期：请在软件里点「登录 / 重登」'
+      : /未找到|不存在/.test(msg)
+        ? '课程 ID 不对：请在软件「切换课程」里粘贴该课时页面的链接'
+        : '';
+    throw new Error(`拉取课程目录失败（${CID}）：${msg}${hint ? ' —— ' + hint : ''}`);
+  }
   const units = [];
   for (const u of r.json.rt.toc) {
     const nodes = (u.children || []).map(n => ({
@@ -82,7 +103,8 @@ async function loadCatalog() {
     }));
     units.push({ id: u.id, name: u.name, nodes });
   }
-  try { writeFileSync(join(DATA, 'catalog.json'), JSON.stringify(units, null, 1)); } catch { }
+  const name = (r.json.rt && r.json.rt.tutorialName) || '';
+  try { writeFileSync(catFile, JSON.stringify({ courseId: CID, name, fetchedAt: Date.now(), units }, null, 1)); } catch { }
   return units;
 }
 const allGroups = units => units.flatMap(u => u.nodes.flatMap(n => n.groups.map(g => ({ ...g, unit: u.id, node: n.id }))));

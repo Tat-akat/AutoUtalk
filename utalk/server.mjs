@@ -63,10 +63,10 @@ function push(line) {
   for (const s of subscribers) { try { s.write(`data: ${JSON.stringify(line)}\n\n`); } catch { } }
 }
 
-function startRun(args, target) {
+function startRun(args, target, extraEnv) {
   if (run.child) throw new Error('already running');
   run.target = target; run.lines = []; run.started = Date.now();
-  const child = spawn(nodeBin, [join(HERE, 'autorun.mjs'), ...args], { cwd: resolve(HERE, '..'), windowsHide: true });
+  const child = spawn(nodeBin, [join(HERE, 'autorun.mjs'), ...args], { cwd: resolve(HERE, '..'), windowsHide: true, env: { ...process.env, ...(extraEnv || {}) } });
   run.child = child;
   const onData = b => String(b).split(/\r?\n/).filter(l => l.trim()).forEach(l => { push(l); console.log(l); });
   child.stdout.on('data', onData);
@@ -221,7 +221,13 @@ const server = http.createServer(async (req, res) => {
       if (b.pureOnly) args.push('--pure-only');
       if (b.dry) args.push('--dry');
       if (b.tts) args.push('--tts', b.tts);
-      try { return json(res, 200, startRun(args, target)); }
+      // 任意课程：面板/页面会把当前课时 URL 里的 courseId(哈希) 与 cid(查询串) 带上来
+      const extraEnv = {};
+      const cid = b.courseId || (b.course && b.course.courseId);
+      const cls = b.classId || (b.course && b.course.classId);
+      if (cid && /^course-v1:/.test(String(cid))) extraEnv.UTALK_COURSE_ID = String(cid);
+      if (cls && /^\d+$/.test(String(cls))) extraEnv.UTALK_CLASS_ID = String(cls);
+      try { return json(res, 200, startRun(args, target, extraEnv)); }
       catch (e) { return json(res, 409, { error: e.message }); }
     }
     if (url.pathname === '/api/stop' && req.method === 'POST') {
