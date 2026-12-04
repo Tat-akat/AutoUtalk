@@ -17,7 +17,7 @@
 
 ## 下载
 
-- **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.6/AutoUtalk.Studio.zip) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
+- **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/latest) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
 - **控制台 + 插件（交付物 1）**：clone 仓库 → `utalk\部署\一键部署.bat`
 - **技能包（Skill）**：独立仓库 [`Tat-akat/Utalk-Leaner`](https://github.com/Tat-akat/Utalk-Leaner) —— Utalk 学习工具，利用 AI 工具辅助英语学习；clone 后把含 `SKILL.md` 的目录放进技能库即可
 - 源码：`git clone https://github.com/Tat-akat/AutoUtalk.git`
@@ -46,6 +46,16 @@
 ---
 
 ## 更新日志
+
+### v1.8.0
+
+- **可配置 TTS 后端**：Studio 顶栏新增「语音合成」条 —— Windows 内置 SAPI / MiMo TTS / OpenAI 兼容三家切换，各自填模型、音色、Key，保存在环境目录的 `tts.json`
+- **声音克隆**：MiMo 的 `mimo-v2.5-tts-voiceclone` 支持上传一段参考音频（mp3/wav，≤10 MB）当音色，
+  「音色」框里直接填样本路径（如 `C:\samples\me.wav`）即可；保存时会先校验文件大小与格式，跑课时自动转 `data:` URI 传给接口
+- 命令行同样可配：`--tts mimo --tts-clone <样本> [--tts-model …] [--tts-base …] [--tts-key …]`，
+  或写 `tts.json`（模板见 `utalk\tts.example.json`），启动日志会打印 `tts=mimo · voiceclone · me.wav`
+- 新增 `utalk\tts_provider.mjs` 抽象层（sapi / mimo / openai / custom 模板），TTS 缓存键包含 provider+模型+音色+样本哈希，换音色不会复用旧音频
+- 朗读题（短文/台词）依旧直读原文，不调模型；只有陈述与双人互动才用 AI 组织答案
 
 ### v1.7.6
 

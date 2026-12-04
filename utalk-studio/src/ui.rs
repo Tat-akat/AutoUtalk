@@ -72,6 +72,19 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
   <span id="aiState" style="color:#6f7d8c">—</span>
   <span style="color:#5c6a78;font-size:12px">陈述题 / 双人互动题会调模型生成答案；朗读题直接读原文</span>
 </div>
+<div id="aibar">
+  <span class="tag">语音合成</span>
+  <select id="ttsProvider" onchange="ttsProv()" style="font-size:12px;padding:4px 6px">
+    <option value="sapi">Windows 内置 (SAPI)</option>
+    <option value="mimo">MiMo TTS</option>
+    <option value="openai">OpenAI 兼容</option>
+  </select>
+  <input id="ttsModel" placeholder="模型（mimo: mimo-v2.5-tts / -voiceclone）" style="width:250px">
+  <input id="ttsVoice" placeholder="音色（Chloe / 冰糖 / Zira）或克隆样本路径 *.wav" style="flex:1;min-width:240px">
+  <input id="ttsKey" placeholder="API Key（可留空沿用）" type="password" style="width:200px">
+  <button onclick="saveTTS()">保存</button>
+  <span id="ttsState" style="color:#6f7d8c">—</span>
+</div>
 <main>
   <section class="col">
     <div class="bar"><input id="filter" placeholder="筛选任务…" oninput="render()" style="flex:1">
@@ -105,8 +118,8 @@ async function boot(){
   if(!envs.length){await api('/api/envs/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'默认账号'})});return boot()}
   const saved=localStorage.getItem('env')||envs[0].id;
   $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?' (过期)':''}</option>`).join('');
-  $('env').onchange=()=>{localStorage.setItem('env',$('env').value);refresh(true);aiLoad();courseLoad()};
-  refresh(true);aiLoad();courseLoad();loginPoll();bootUpdate();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
+  $('env').onchange=()=>{localStorage.setItem('env',$('env').value);refresh(true);aiLoad();ttsLoad();courseLoad()};
+  refresh(true);aiLoad();ttsLoad();courseLoad();loginPoll();bootUpdate();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
 }
 async function courseLoad(){
   if(!curEnv())return;
@@ -264,6 +277,47 @@ async function saveAI(){
   if(r.ok){$('aiKey').value='';aiLoad()}else alert(r.error||'保存失败');
 }
 function curEnv(){return $('env').value}
+async function ttsLoad(){
+  if(!curEnv())return;
+  try{
+    const t=await api('/api/tts?env='+curEnv());
+    $('ttsProvider').value=t.provider||'sapi';
+    const m=t.mimo||{},o=t.openai||{},s=t.sapi||{};
+    if((t.provider||'sapi')==='openai'){$('ttsModel').value=o.model||'';$('ttsVoice').value=o.voice||'';$('ttsKey').placeholder=o.hasKey?('已保存 '+o.keyMask+'（留空不改）'):'API Key';}
+    else if(t.provider==='mimo'){$('ttsModel').value=m.model||'';$('ttsVoice').value=m.voice||'';$('ttsKey').placeholder=m.hasKey?('已保存 '+m.keyMask+'（留空不改）'):'MiMo API Key';}
+    else {$('ttsModel').value='';$('ttsVoice').value=s.voice||'';$('ttsKey').placeholder='SAPI 不需要 Key';}
+    $('ttsKey').value='';
+    let msg='';
+    if(t.provider==='sapi') msg='Windows 内置语音 · 不联网';
+    else if(t.provider==='mimo') msg=t.clone?('克隆音色 · '+t.sample):('MiMo · '+(m.model||''));
+    else msg='OpenAI 兼容 · '+(o.model||'');
+    if(t.sample&&String(t.sample).startsWith('!')){$('ttsState').textContent=t.sample; $('ttsState').style.color='#e08b7a';}
+    else {$('ttsState').textContent=msg+'（保存后生效）'; $('ttsState').style.color='#8b98a8';}
+  }catch(e){}
+}
+function ttsProv(){
+  const p=$('ttsProvider').value;
+  if(p==='sapi'){$('ttsModel').value='';$('ttsVoice').placeholder='音色（Microsoft Zira Desktop）';}
+  else if(p==='mimo'){$('ttsModel').value=$('ttsModel').value||'mimo-v2.5-tts';$('ttsVoice').placeholder='Chloe / 冰糖 … 或克隆样本 C:\\samples\\me.wav';}
+  else {$('ttsModel').value=$('ttsModel').value||'gpt-4o-mini-tts';$('ttsVoice').placeholder='alloy / nova …';}
+}
+async function saveTTS(){
+  const p=$('ttsProvider').value;
+  const body={env:curEnv(),provider:p};
+  if(p==='sapi') body.sapi={voice:$('ttsVoice').value.trim()};
+  else if(p==='mimo'){
+    const v=$('ttsVoice').value.trim();
+    const clone=/\.(mp3|wav)$/i.test(v);
+    body.mimo={model:$('ttsModel').value.trim()||(clone?'mimo-v2.5-tts-voiceclone':'mimo-v2.5-tts'),voice:v};
+    const k=$('ttsKey').value.trim(); if(k) body.mimo.key=k;
+    if(clone) $('ttsState').textContent='检查样本…';
+  } else {
+    body.openai={model:$('ttsModel').value.trim(),voice:$('ttsVoice').value.trim()};
+    const k=$('ttsKey').value.trim(); if(k) body.openai.key=k;
+  }
+  const r=await api('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(r.ok){$('ttsKey').value='';ttsLoad()}else{$('ttsState').textContent=r.error||'保存失败';$('ttsState').style.color='#e08b7a'}
+}
 async function refresh(reset){
   if(!curEnv())return;
   const st=await api('/api/login/status?env='+curEnv());

@@ -578,6 +578,59 @@ fn main() {
                     Err(e) => err_resp(req, 500, &e.to_string()),
                 }
             }
+            (Method::Get, "/api/tts") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let dir = store::dir_of(&utalk, &env);
+                let v = store::tts_load(&dir, &utalk);
+                let prov = v.get("provider").and_then(|s| s.as_str()).unwrap_or("sapi").to_string();
+                let mimo = v.get("mimo").cloned().unwrap_or(Value::Null);
+                let sapi = v.get("sapi").cloned().unwrap_or(Value::Null);
+                let oai = v.get("openai").cloned().unwrap_or(Value::Null);
+                let key = mimo.get("key").and_then(|s| s.as_str()).unwrap_or("");
+                let okey = oai.get("key").and_then(|s| s.as_str()).unwrap_or("");
+                let voice = mimo.get("voice").and_then(|s| s.as_str()).unwrap_or("");
+                let clone = voice.ends_with(".mp3") || voice.ends_with(".wav") || voice.ends_with(".MP3") || voice.ends_with(".WAV");
+                let sample = if clone { store::sample_check(voice).unwrap_or_else(|e| format!("!{}", e)) } else { String::new() };
+                json_resp(req, json!({
+                    "ok": true,
+                    "provider": prov,
+                    "sapi": sapi,
+                    "mimo": {
+                        "base": mimo.get("base").cloned().unwrap_or(Value::Null),
+                        "model": mimo.get("model").cloned().unwrap_or(Value::Null),
+                        "voice": mimo.get("voice").cloned().unwrap_or(Value::Null),
+                        "style": mimo.get("style").cloned().unwrap_or(Value::Null),
+                        "hasKey": !key.is_empty() || std::env::var("XIAOMI_API_KEY").is_ok(),
+                        "keyMask": if key.len() > 8 { format!("{}…{}", &key[..4], &key[key.len()-4..]) } else { String::new() },
+                    },
+                    "openai": {
+                        "base": oai.get("base").cloned().unwrap_or(Value::Null),
+                        "model": oai.get("model").cloned().unwrap_or(Value::Null),
+                        "voice": oai.get("voice").cloned().unwrap_or(Value::Null),
+                        "hasKey": !okey.is_empty(),
+                        "keyMask": if okey.len() > 8 { format!("{}…{}", &okey[..4], &okey[okey.len()-4..]) } else { String::new() },
+                    },
+                    "clone": clone,
+                    "sample": sample,
+                }));
+            }
+            (Method::Post, "/api/tts") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                if env.is_empty() { err_resp(req, 400, "缺少 env"); continue; }
+                let dir = store::dir_of(&utalk, &env);
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                // 选了克隆样本就先体检，别等到跑课才炸
+                if let Some(path) = v.get("mimo").and_then(|m| m.get("voice")).and_then(|x| x.as_str()) {
+                    if path.ends_with(".mp3") || path.ends_with(".wav") || path.ends_with(".MP3") || path.ends_with(".WAV") {
+                        if let Err(e) = store::sample_check(path) { err_resp(req, 400, &e); continue; }
+                    }
+                }
+                match store::tts_save(&dir, &v) {
+                    Ok(_) => json_resp(req, json!({ "ok": true })),
+                    Err(e) => err_resp(req, 500, &e.to_string()),
+                }
+            }
             (Method::Get, "/api/health") => json_resp(req, json!({ "ok": true, "name": "utalk-studio", "version": VERSION, "root": utalk.to_string_lossy() })),
             _ => err_resp(req, 404, "not found"),
         }
