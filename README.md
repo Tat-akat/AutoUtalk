@@ -2,19 +2,22 @@
 
 把 Utalk / 优学院「视听实训平台」的口语课自动跑完：**合成人声 → 推流评测 → 提交成绩 → 标记课时**，并给出可复核的历史记录。
 
-三种形态同一个内核：
+## 交付物
 
-| 形态 | 入口 | 适合 |
-|---|---|---|
-| **CLI** | `node autorun.mjs` | 一次性跑完、脚本化 |
-| **控制台 + 浏览器插件** | `一键部署.bat` → `http://127.0.0.1:8787` | 想边看页面边点按钮 |
-| **AutoUtalk Studio** | `dist-studio\utalk-studio.exe`（2.2 MB，单文件） | 多账号、多环境、要界面和表格 |
+| # | 形态 | 入口 | 适合 |
+|---|---|---|---|
+| **1** | **一键控制台 + 浏览器插件** | `utalk\部署\一键部署.bat` → `http://127.0.0.1:8787` | 想边看页面边点按钮 |
+| **2** | **AutoUtalk Studio（深度集成软件）** | [`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/latest) → `utalk-studio.exe`（2.3 MB 单文件，自带 Node） | 多账号、多环境、要界面和表格 |
+| **3** | **技能包 Skill** | [Tat-akat/Utalk-Leaner](https://github.com/Tat-akat/Utalk-Leaner) —— Utalk 学习工具，利用 AI 工具辅助英语学习 | 装进 agent 技能库，一句话跑完 |
+
+> 交付物 3 单独成库（[Utalk-Leaner](https://github.com/Tat-akat/Utalk-Leaner)），因为部分 AI 会拒绝安装带自动作答能力的 skill，独立仓库可以直接 clone / 打包导入。
+
 
 ## 下载
 
 - **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.6/AutoUtalk.Studio.zip) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
 - **控制台 + 插件（交付物 1）**：clone 仓库 → `utalk\部署\一键部署.bat`
-- **技能包（Skill）**：[`utalk-speaking-autorun.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.1/utalk-speaking-autorun.zip) —— 给 agent 用的一键技能，装进技能库后直接说「把四级口语开口说跑完」
+- **技能包（Skill）**：独立仓库 [`Tat-akat/Utalk-Leaner`](https://github.com/Tat-akat/Utalk-Leaner) —— Utalk 学习工具，利用 AI 工具辅助英语学习；clone 后把含 `SKILL.md` 的目录放进技能库即可
 - 源码：`git clone https://github.com/Tat-akat/AutoUtalk.git`
 > 仅用于自己的账号与自己已选课程的学习辅助。成绩由平台语音评测服务真实打分，不是伪造分数。
 
