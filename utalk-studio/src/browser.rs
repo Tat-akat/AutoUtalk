@@ -236,16 +236,53 @@ fn cookie_array(v: &Value) -> &[Value] {
     v.get("cookies").and_then(|c| c.as_array()).map(|a| a.as_slice()).unwrap_or(&[])
 }
 
+/// 同名 cookie 可能同时存在于 ucontent.unipus.cn / utalk.unipus.cn / .unipus.cn，
+/// 直接按名字覆盖会拿到错域的值（典型：csrftoken 拿了 utalk 的，导致 /auth/api/user 401）。
+/// 这里按"哪个域更权威"排序后再写。
+fn cookie_rank(name: &str, dom: &str) -> i32 {
+    let d = dom.trim_start_matches('.');
+    let own = matches!(name, "sessionid" | "csrftoken" | "ucontent" | "UTalkSession");
+    if own {
+        if d == "ucontent.unipus.cn" { 3 } else if d == "unipus.cn" { 2 } else { 1 }
+    } else if name == "jwt" || name.starts_with("SSO") || name.starts_with('Y') || name.starts_with("AFsyu") {
+        if d == "unipus.cn" { 3 } else if d == "ucontent.unipus.cn" { 2 } else { 1 }
+    } else {
+        1
+    }
+}
+
 fn cookie_map(cookies: &[Value]) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
+    let mut rank: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
     for c in cookies {
         let dom = c.get("domain").and_then(|d| d.as_str()).unwrap_or("");
         if !dom.trim_start_matches('.').ends_with("unipus.cn") { continue; }
         let name = c.get("name").and_then(|s| s.as_str()).unwrap_or("");
         let val = c.get("value").and_then(|s| s.as_str()).unwrap_or("");
+        if name.is_empty() { continue; }
+        let r = cookie_rank(name, dom);
+        if rank.get(name).map(|old| r < *old).unwrap_or(false) { continue; }
+        rank.insert(name.to_string(), r);
         out.insert(name.to_string(), json!(val));
     }
     out
+}
+
+/// 登录失败时把现场写进 env，方便排查（不写 key 之类敏感值）
+fn dump_debug(env_dir: &Path, flat: &serde_json::Map<String, Value>, status: u16, body: &str) {
+    let names: Vec<&String> = flat.keys().collect();
+    let has = |k: &str| flat.get(k).and_then(|v| v.as_str()).map(|v| !v.is_empty()).unwrap_or(false);
+    let dbg = json!({
+        "at": super::store::now(),
+        "status": status,
+        "body": body.chars().take(400).collect::<String>(),
+        "cookieNames": names,
+        "hasJwt": has("jwt"),
+        "hasSessionid": has("sessionid"),
+        "hasCsrftoken": has("csrftoken"),
+        "hasUcontent": has("ucontent"),
+    });
+    let _ = std::fs::write(env_dir.join("login-debug.json"), serde_json::to_string_pretty(&dbg).unwrap_or_default());
 }
 
 /// 阻塞式登录，返回给人看的说明。调用方应放到独立线程里跑。
@@ -338,7 +375,7 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
                 if errs > 8 { return Err(format!("CDP 反复断开，登录中断：{e}")); }
             }
         }
-        if flat.contains_key("jwt") || flat.contains_key("UTalkSession") { break; }
+        if flat.contains_key("jwt") { break; } if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
         ticks += 1;
         if ticks % 4 == 0 {
             report(&format!("等待登录…已等 {} 秒（当前 {} 个 cookie）", t0.elapsed().as_secs(), flat.len()));
@@ -355,7 +392,7 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
     // 改成服务端直接拉一次播放器页，从 Set-Cookie 里取 sessionid / csrftoken / ucontent
     bootstrap_session(&mut flat, class_id);
 
-    let msg = persist(env_dir, &flat);
+    let msg = persist(env_dir, &mut flat);
     let _ = child.kill();
     msg
 }
@@ -395,24 +432,49 @@ fn bootstrap_session(flat: &mut serde_json::Map<String, Value>, class_id: &str) 
 }
 
 /// 把 CDP 读到的 cookie 落成 cookies.json，并换出 openId/userId
-fn persist(env_dir: &Path, flat: &serde_json::Map<String, Value>) -> Result<String, String> {
-    let get = |k: &str| flat.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let hdr = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
+fn persist(env_dir: &Path, flat: &mut serde_json::Map<String, Value>) -> Result<String, String> {
+    fn get(flat: &serde_json::Map<String, Value>, k: &str) -> String { flat.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string() }
     let mut open_id = String::new();
     let mut user_id: i64 = 0;
-    for attempt in 0..3 {
-        if let Some(v) = ureq::get(&format!("{HOST}/auth/api/user"))
+    let mut last_status: u16 = 0;
+    let mut last_body = String::new();
+    for attempt in 0..4 {
+        let hdr = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
+        let resp = ureq::get(&format!("{HOST}/auth/api/user"))
             .timeout(Duration::from_secs(20))
             .set("Cookie", &hdr)
-            .set("X-CSRFTOKEN", &get("csrftoken"))
+            .set("X-CSRFTOKEN", &get(flat, "csrftoken"))
             .set("uni-client-ver", "12040")
             .set("Content-type", "application/json")
-            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36")
-            .call()
-            .ok()
-            .and_then(|resp| resp.into_string().ok())
-            .and_then(|body| serde_json::from_str::<Value>(&body).ok())
-        {
+            .set("Accept", "application/json, text/plain, */*")
+            .set("X-Requested-With", "XMLHttpRequest")
+            .set("Referer", &format!("{HOST}/_utalk_default/pc.html?cid=1059146"))
+            .set("Origin", HOST)
+            .set("User-Agent", UA)
+            .call();
+        let (st, body, set_cookies) = match resp {
+            Ok(r) => {
+                let sc: Vec<String> = r.all("set-cookie").into_iter().map(|s| s.to_string()).collect();
+                (r.status(), r.into_string().unwrap_or_default(), sc)
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let sc: Vec<String> = r.all("set-cookie").into_iter().map(|s| s.to_string()).collect();
+                (code, r.into_string().unwrap_or_default(), sc)
+            }
+            Err(e) => (0, e.to_string(), Vec::new()),
+        };
+        // 服务端可能在响应里补 sessionid / csrftoken，收下后再试
+        for c in set_cookies {
+            if let Some(nv) = c.split(';').next() {
+                if let Some((k, v)) = nv.split_once('=') {
+                    let (k, v) = (k.trim(), v.trim());
+                    if !k.is_empty() && !v.is_empty() { flat.insert(k.to_string(), json!(v)); }
+                }
+            }
+        }
+        last_status = st;
+        last_body = body.clone();
+        if let Ok(v) = serde_json::from_str::<Value>(&body) {
             open_id = v.get("open_id").and_then(|s| s.as_str()).unwrap_or("").to_string();
             user_id = v.get("user_id").and_then(|n| n.as_i64()).unwrap_or(0);
         }
@@ -423,15 +485,15 @@ fn persist(env_dir: &Path, flat: &serde_json::Map<String, Value>) -> Result<Stri
 
     let out = json!({
         "ucontent.unipus.cn": {
-            "sessionid": get("sessionid"),
-            "csrftoken": get("csrftoken"),
-            "ucontent": get("ucontent"),
+            "sessionid": get(flat, "sessionid"),
+            "csrftoken": get(flat, "csrftoken"),
+            "ucontent": get(flat, "ucontent"),
         },
         ".unipus.cn": {
-            "jwt": get("jwt"),
-            "Y1vJ4IdorMglXdNk": get("Y1vJ4IdorMglXdNk"),
-            "SSOExpireTime": get("SSOExpireTime"),
-            "AFsyuFERGolRTTwfegrggT": get("AFsyuFERGolRTTwfegrggT"),
+            "jwt": get(flat, "jwt"),
+            "Y1vJ4IdorMglXdNk": get(flat, "Y1vJ4IdorMglXdNk"),
+            "SSOExpireTime": get(flat, "SSOExpireTime"),
+            "AFsyuFERGolRTTwfegrggT": get(flat, "AFsyuFERGolRTTwfegrggT"),
         },
         "jwtToke": mint_jwt(&open_id),
         "openId": open_id,
@@ -442,7 +504,15 @@ fn persist(env_dir: &Path, flat: &serde_json::Map<String, Value>) -> Result<Stri
     f.write_all(serde_json::to_string_pretty(&out).unwrap_or_default().as_bytes()).map_err(|e| e.to_string())?;
 
     if open_id.is_empty() {
-        Ok("cookie 已保存，但没能换到 open_id（登录可能只完成了一半，建议重登一次）".into())
+        dump_debug(env_dir, flat, last_status, &last_body);
+        let why = if !flat.contains_key("jwt") {
+            "没拿到 SSO 的 jwt cookie——窗口里可能只登了 Utalk 首页，没走完统一认证"
+        } else if !flat.contains_key("sessionid") || !flat.contains_key("csrftoken") {
+            "拿到了 jwt，但缺 ucontent 的 sessionid / csrftoken"
+        } else {
+            "cookie 看起来齐了，但 /auth/api/user 仍拒绝（可能是 csrftoken 域不对或会话已过期）"
+        };
+        Ok(format!("cookie 已保存，但没能换到 open_id：{why}。已在环境目录写 login-debug.json，点一次『登录 / 重登』可再试。"))
     } else {
         Ok(format!("登录成功：openId={} userId={}", open_id, user_id))
     }
@@ -463,14 +533,14 @@ pub fn harvest(env_dir: &Path, port: u16, class_id: &str) -> Result<String, Stri
         if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
             flat = cookie_map(cookie_array(&v));
         }
-        if flat.contains_key("jwt") || flat.contains_key("UTalkSession") { break; }
+        if flat.contains_key("jwt") { break; } if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
         if i == 19 { return Err("内置浏览器里还没登录（没看到 jwt cookie）：先在窗口里登进去再点这里".into()); }
         sleep(Duration::from_millis(600));
     }
     // 关键：不要让这个窗口跳播放器页（那页会去开录音机 → "Permission denied by system" 弹窗），
     // sessionid / csrftoken 用服务端请求补，见 bootstrap_session
     bootstrap_session(&mut flat, class_id);
-    persist(env_dir, &flat)
+    persist(env_dir, &mut flat)
 }
 
 
