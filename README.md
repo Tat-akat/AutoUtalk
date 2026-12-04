@@ -41,6 +41,17 @@
 
 ## 更新日志
 
+### v1.7.0
+
+- **内置浏览器**：Studio 里点「打开内置浏览器」→ 开一个无地址栏的 app 模式 Edge 窗口（每个账号独立 profile），
+  在里面登录、选课、选课时都行；应用通过该窗口的 CDP 读出当前 URL，**自动识别课程与课时**并切换任务树
+- **抓取登录态**：在里面登录完点一下「已登录，抓取登录态」，直接把这个窗口的 cookie 写进 `envs\<env>\cookies.json`
+  （不用再单独弹登录窗、也不用手动复制 cookie）
+- 状态卡继续显示：当前组 / 当前题目 / 阶段（合成中/评测中/提交中）/ 最近得分 / 进度 + 实时日志
+- 内置浏览器窗口复用：同一账号重复点击不会开第二个进程（端口写 `.shell-port`，活着就沿用）
+- 说明：真正的**渲染**用的是 Edge（Lightpanda 是纯 headless、无像素渲染且过不了 geetest 滑块）；
+  Lightpanda 仍可作为无头自动化引擎（`UTALK_BROWSER_ENGINE=lightpanda`）
+
 ### v1.6.0
 
 - 修好「点登录弹出浏览器、登录完一直卡在等待登录」：改用浏览器级 CDP（`Target.createTarget` + `attachToTarget` + `Storage.getCookies`），页面级 WS 在 Edge 158 上不回包；浏览器被关掉/崩溃会立刻报错，不再空转
