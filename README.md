@@ -14,6 +14,7 @@
 
 - **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.1/AutoUtalk.Studio.zip) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
 - **控制台 + 插件（交付物 1）**：clone 仓库 → `utalk\部署\一键部署.bat`
+- **技能包（Skill）**：[`utalk-speaking-autorun.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.1/utalk-speaking-autorun.zip) —— 给 agent 用的一键技能，装进技能库后直接说「把四级口语开口说跑完」
 - 源码：`git clone https://github.com/Tat-akat/AutoUtalk.git`
 > 仅用于自己的账号与自己已选课程的学习辅助。成绩由平台语音评测服务真实打分，不是伪造分数。
 
@@ -198,10 +199,25 @@ utalk/                     # 内核（Node，零第三方依赖）
   extension/               # MV3 悬浮面板插件
   envs/<env>/              # 每个账号：cookies / ai.json / results / catalog / mcq / history
 utalk-studio/              # Rust 版（单 exe，前端内嵌单页）
-  src/{main,ui,store,runner,browser}.rs
+  src/{main,ui,store,runner,browser,course}.rs
   build.ps1                # 一键构建 + 组装 dist-studio
 dist-studio/               # 构建产物：exe + utalk 脚本 + 内置 node.exe
+skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + scripts/ + reference/ + extension/
 ```
+
+---
+
+## 技能包（Skill）
+
+`skills/utalk-speaking-autorun/` 是同一套内核的 **agent 技能**版本：装上之后不用敲命令，直接说
+「把四级口语开口说跑完 / 帮我把这门口语课做了」，agent 会自己读 `SKILL.md` 走完整流程。
+
+- 直接下载：[`utalk-speaking-autorun.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.1/utalk-speaking-autorun.zip)（SKILL.md 在压缩包根目录）
+- 装法一（技能管理器）：`skill_manager_import("…\utalk-speaking-autorun.zip")`
+- 装法二（手动）：把目录拷到 `~/.dsh/skill-manager/library/utalk-speaking-autorun/`，再在工作区里启用
+- 装法三（脚本直接用）：`node scripts/autorun.mjs --all`
+
+技能里的 `scripts/` 与 `utalk/` 是同一份代码；`SKILL.md` 里额外写了协议要点（`v3/submit` 的 body、clio WebSocket 帧格式、`scoreConsistency` 校验、AES 解密）与踩坑，方便 agent 自己排错。
 
 ---
 
