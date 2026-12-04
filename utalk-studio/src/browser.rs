@@ -40,6 +40,66 @@ fn browser_cmd() -> String {
 
 fn b64url(b: &[u8]) -> String { base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b) }
 
+/// 内置浏览器：以 app 模式开一个无地址栏的 Edge 窗口，指向 Utalk。
+/// 用户在这个窗口里登录、选课、选课时，应用通过它的 CDP /json/list 读出当前 URL，
+/// 从而自动识别课程/课时（URL 里带 course-v1:… 与 cid=…）。
+pub fn open_shell(env_dir: &Path, url: &str) -> Result<u16, String> {
+    std::fs::create_dir_all(env_dir.join(".browser")).map_err(|e| e.to_string())?;
+    let port_file = env_dir.join(".shell-port");
+    // 同一环境重复点开：沿用已经在跑的那个窗口（Edge 同一 profile 不会再开新端口）
+    if let Ok(txt) = std::fs::read_to_string(&port_file) {
+        if let Ok(p) = txt.trim().parse::<u16>() {
+            if ureq::get(&format!("http://127.0.0.1:{p}/json/version")).timeout(Duration::from_millis(900)).call().is_ok() {
+                return Ok(p);
+            }
+        }
+    }
+    let port = free_port();
+    let exe = browser_cmd();
+    let args = vec![
+        format!("--app={url}"),
+        format!("--remote-debugging-port={port}"),
+        format!("--user-data-dir={}", env_dir.join(".browser").to_string_lossy()),
+        "--remote-allow-origins=*".into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--disable-features=Translate,msEdgeSplitScreen".into(),
+    ];
+    Command::new(&exe).args(&args)
+        .stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动内置浏览器失败({exe}): {e}"))?;
+    // 等端口起来，最多 12 秒
+    for _ in 0..40 {
+        if let Ok(resp) = ureq::get(&format!("http://127.0.0.1:{port}/json/version")).timeout(Duration::from_millis(800)).call() {
+            if resp.status() == 200 {
+                let _ = std::fs::write(&port_file, port.to_string());
+                return Ok(port);
+            }
+        }
+        sleep(Duration::from_millis(300));
+    }
+    Err("内置浏览器没起来：可能已有一个窗口占着这个账号的浏览器目录，先把它关掉再点一次".into())
+}
+
+/// 读内置浏览器当前页面列表（优先 Utalk 页面），返回 (url, title)
+pub fn shell_pages(port: u16) -> Vec<Value> {
+    let mut out = Vec::new();
+    let txt = match ureq::get(&format!("http://127.0.0.1:{port}/json/list")).timeout(Duration::from_secs(3)).call() {
+        Ok(r) => r.into_string().unwrap_or_default(),
+        Err(_) => return out,
+    };
+    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&txt) {
+        for t in arr {
+            if t.get("type").and_then(|x| x.as_str()) != Some("page") { continue; }
+            let url = t.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if url.starts_with("devtools") { continue; }
+            out.push(json!({ "url": url, "title": t.get("title").cloned().unwrap_or(Value::Null) }));
+        }
+    }
+    out
+}
+
 fn mint_jwt(open_id: &str) -> String {
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
@@ -237,6 +297,13 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
         sleep(Duration::from_millis(1500));
     }
 
+    let msg = persist(env_dir, &flat);
+    let _ = child.kill();
+    msg
+}
+
+/// 把 CDP 读到的 cookie 落成 cookies.json，并换出 openId/userId
+fn persist(env_dir: &Path, flat: &serde_json::Map<String, Value>) -> Result<String, String> {
     let get = |k: &str| flat.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let hdr = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
     let mut open_id = String::new();
@@ -258,7 +325,7 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
             user_id = v.get("user_id").and_then(|n| n.as_i64()).unwrap_or(0);
         }
         if !open_id.is_empty() { break; }
-        report(&format!("已拿到 cookie，但还没换到用户信息（第 {} 次）", attempt + 1));
+        let _ = attempt;
         sleep(Duration::from_secs(2));
     }
 
@@ -282,13 +349,55 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
     let mut f = std::fs::File::create(env_dir.join("cookies.json")).map_err(|e| e.to_string())?;
     f.write_all(serde_json::to_string_pretty(&out).unwrap_or_default().as_bytes()).map_err(|e| e.to_string())?;
 
-    let _ = child.kill();
     if open_id.is_empty() {
         Ok("cookie 已保存，但没能换到 open_id（登录可能只完成了一半，建议重登一次）".into())
     } else {
         Ok(format!("登录成功：openId={} userId={}", open_id, user_id))
     }
 }
+
+/// 从已经开着的内置浏览器里"收割"登录态（用户在那个窗口里自己登录完）
+pub fn harvest(env_dir: &Path, port: u16, class_id: &str) -> Result<String, String> {
+    let ver = ureq::get(&format!("http://127.0.0.1:{port}/json/version"))
+        .timeout(Duration::from_secs(5)).call().map_err(|e| format!("内置浏览器没响应: {e}"))?;
+    let body = ver.into_string().map_err(|e| e.to_string())?;
+    let ws_url = serde_json::from_str::<Value>(&body).ok()
+        .and_then(|v| v.get("webSocketDebuggerUrl").and_then(|s| s.as_str()).map(|s| s.to_string()))
+        .ok_or("拿不到内置浏览器的 CDP 地址")?;
+    let mut cdp = Cdp::connect(&ws_url)?;
+
+    let mut flat = serde_json::Map::new();
+    for i in 0..20 {
+        if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
+            flat = cookie_map(cookie_array(&v));
+        }
+        if flat.contains_key("jwt") || flat.contains_key("UTalkSession") { break; }
+        if i == 19 { return Err("内置浏览器里还没登录（没看到 jwt cookie）：先在窗口里登进去再点这里".into()); }
+        sleep(Duration::from_millis(600));
+    }
+    // 让内置浏览器顺路访问一下播放器页，补 sessionid / csrftoken（这份 cookie 只在 ucontent 域）
+    if let Ok(r) = ureq::get(&format!("http://127.0.0.1:{port}/json/list")).timeout(Duration::from_secs(3)).call() {
+        if let Ok(txt) = r.into_string() {
+            if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&txt) {
+                if let Some(t) = arr.iter().find(|x| x.get("type").and_then(|v| v.as_str()) == Some("page")) {
+                    if let (Some(tid), true) = (t.get("id").and_then(|v| v.as_str()), true) {
+                        if let Ok(a) = cdp.call("Target.attachToTarget", json!({ "targetId": tid, "flatten": true }), None) {
+                            if let Some(sess) = a.get("sessionId").and_then(|v| v.as_str()) {
+                                let _ = cdp.call("Page.navigate", json!({ "url": format!("{HOST}/_utalk_default/pc.html?cid={class_id}") }), Some(sess));
+                                sleep(Duration::from_secs(3));
+                                if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
+                                    for (k, v) in cookie_map(cookie_array(&v)) { flat.insert(k, v); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    persist(env_dir, &flat)
+}
+
 
 pub fn env_login_status(env_dir: &Path) -> (bool, i64) {
     let ck = super::store::cookies(env_dir);

@@ -57,6 +57,20 @@ fn body_of(req: &mut tiny_http::Request) -> Value {
 fn s(v: &Value, k: &str) -> String { v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string() }
 fn b(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap_or(false) }
 
+/// 每个环境的内置浏览器 CDP 端口（env -> port）；窗口关了端口自然失效
+static SHELLS: Mutex<Vec<(String, u16)>> = Mutex::new(Vec::new());
+
+fn shell_port(env: &str) -> Option<u16> {
+    SHELLS.lock().ok()?.iter().find(|(e, _)| e == env).map(|(_, p)| *p)
+}
+
+fn shell_set(env: &str, port: u16) {
+    if let Ok(mut m) = SHELLS.lock() {
+        m.retain(|(e, _)| e != env);
+        m.push((env.to_string(), port));
+    }
+}
+
 fn resolve_root() -> PathBuf {
     if let Ok(p) = std::env::var("UTALK_ROOT") { if !p.is_empty() { return PathBuf::from(p); } }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
@@ -233,6 +247,53 @@ fn main() {
                 }
                 json_resp(req, json!({ "ok": true, "units": units }));
             }
+            // 内置浏览器：app 模式窗口，负责登录 / 选课 / 选课时；应用只读它“在看什么”
+            (Method::Post, "/api/shell") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let dir = store::dir_of(&utalk, &env);
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                let url = if s(&v, "url").is_empty() { "https://utalk.unipus.cn".to_string() } else { s(&v, "url") };
+                match browser::open_shell(&dir, &url) {
+                    Ok(port) => { shell_set(&env, port); json_resp(req, json!({ "ok": true, "port": port })) }
+                    Err(e) => err_resp(req, 400, &e),
+                }
+            }
+            (Method::Post, "/api/shell/harvest") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let dir = store::dir_of(&utalk, &env);
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先打开内置浏览器并在里面登录"); continue; } };
+                let (_, class_id) = course::course_of(&dir);
+                match browser::harvest(&dir, port, &class_id) {
+                    Ok(msg) => json_resp(req, json!({ "ok": true, "msg": msg })),
+                    Err(e) => err_resp(req, 400, &e),
+                }
+            }
+            (Method::Get, "/api/shell") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let port = shell_port(&env);
+                if port.is_none() {
+                    json_resp(req, json!({ "ok": true, "open": false, "pages": [] }));
+                    continue;
+                }
+                let port = port.unwrap();
+                let pages = browser::shell_pages(port);
+                let mut pick = Value::Null;
+                for p in &pages {
+                    let u = p.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                    if u.contains("courseware/") { pick = p.clone(); break; }
+                    if pick.is_null() && u.contains("unipus") { pick = p.clone(); }
+                }
+                let pu = pick.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let (cid, class_id) = course::parse_url(&pu);
+                json_resp(req, json!({
+                    "ok": true, "open": !pages.is_empty(), "port": port,
+                    "pages": pages, "url": pu, "title": pick.get("title").cloned().unwrap_or(Value::Null),
+                    "courseId": cid, "classId": class_id,
+                }));
+            }
             (Method::Get, "/api/course") => {
                 let env = query.get("env").cloned().unwrap_or_default();
                 let dir = store::dir_of(&utalk, &env);
@@ -245,8 +306,7 @@ fn main() {
                     "name": cfg.get("courseName").cloned().unwrap_or(Value::Null),
                 }));
             }
-            (Method::Post, "/api/course") => {
-                let v = body_of(&mut req);
+            (Method::Post, "/api/course") => {                let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
                 if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }

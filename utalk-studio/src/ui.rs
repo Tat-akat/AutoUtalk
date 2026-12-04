@@ -48,6 +48,13 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
   <button class="ghost" onclick="checkUpdate()" id="updBtn">检查更新</button>
 </header>
 <div id="aibar">
+  <span class="tag">内置浏览器</span>
+  <button onclick="openShell()">打开内置浏览器</button>
+  <button class="ghost" onclick="harvestShell()">已登录，抓取登录态</button>
+  <span id="shellName" style="color:#8b98a8;max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span>
+  <span style="color:#5c6a78;font-size:12px">在里面登录 / 选课 / 选课时，应用自动识别课程与当前题目</span>
+</div>
+<div id="aibar">
   <span class="tag">课程</span>
   <span id="courseName" style="color:#c6d2de;min-width:120px">—</span>
   <input id="courseUrl" placeholder="粘贴课程/课时链接（浏览器地址栏整条）" style="flex:1;min-width:260px">
@@ -97,7 +104,7 @@ async function boot(){
   const saved=localStorage.getItem('env')||envs[0].id;
   $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?' (过期)':''}</option>`).join('');
   $('env').onchange=()=>{localStorage.setItem('env',$('env').value);refresh(true);aiLoad();courseLoad()};
-  refresh(true);aiLoad();courseLoad();setInterval(refresh,1600);
+  refresh(true);aiLoad();courseLoad();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
 }
 async function courseLoad(){
   if(!curEnv())return;
@@ -105,6 +112,45 @@ async function courseLoad(){
     const c=await api('/api/course?env='+curEnv());
     $('courseName').textContent=c.name||(c.courseId||'').replace('course-v1:','');
     $('courseState').textContent=c.courseId?('classId '+c.classId):'';
+  }catch(e){}
+}
+// 内置浏览器：app 模式窗口负责登录/选课；这里只"看"它在哪个课程/课时
+let shellBusy=false, lastShellUrl='', lastShellCourse='';
+async function openShell(){
+  if(!curEnv())return;
+  $('shellName').textContent='正在打开内置浏览器…';
+  const r=await api('/api/shell',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
+  if(!r.ok){$('shellName').textContent=r.error||'打开失败';return}
+  $('shellName').textContent='已打开，请在里面登录 / 选课';
+  shellBusy=true;
+}
+async function harvestShell(){
+  if(!curEnv())return;
+  $('shellName').textContent='正在读取内置浏览器的登录态…';
+  const r=await api('/api/shell/harvest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
+  $('shellName').textContent=r.ok?(r.msg||'已抓取'):(r.error||'抓取失败');
+  if(r.ok){refresh(true);courseLoad()}
+}
+async function shellPoll(){
+  if(!curEnv())return;
+  try{
+    const s=await api('/api/shell?env='+curEnv());
+    if(!s.open){$('shellName').textContent='—';return}
+    const u=s.url||'';
+    if(u.includes('courseware/')) $('shellName').textContent='课时页 · '+(s.courseId||'')+(s.classId?' / '+s.classId:'');
+    else if(u.includes('utalk')) $('shellName').textContent='Utalk 首页 / 课程页';
+    else if(u) $('shellName').textContent=u.slice(0,90);
+    // 检测到课程变了就自动切（不用再手动粘链接）；同一 URL 只尝试一次，避免失败刷屏
+    if(s.courseId && s.courseId!==lastShellCourse && s.url!==lastShellUrl){
+      lastShellUrl=s.url; lastShellCourse=s.courseId;
+      const c=await api('/api/course?env='+curEnv());
+      if(c.courseId!==s.courseId){
+        $('courseState').textContent='检测到新课程，正在切换…';
+        const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})});
+        if(r.ok){$('courseState').textContent='已自动切换 · '+r.units+' 个单元';refresh(true)}
+        else{$('courseState').textContent=r.error||'自动切换失败'}
+      }
+    }
   }catch(e){}
 }
 async function setCourse(){
