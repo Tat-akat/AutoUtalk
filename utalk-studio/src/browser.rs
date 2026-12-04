@@ -1,11 +1,11 @@
 // 登录：起一个只属于该环境的浏览器（Edge/Chrome，独立 user-data-dir），用户手动登录，
-// 应用用 CDP 抓 cookie → 写 cookies.json（按域分组）＋ 自签 jwtToke ＋ 换出 openId/userId。
-// 支持 --browser lightpanda（无 GUI 环境/无头托管时用它，需 lightpanda 在 PATH 或 UTALK_LIGHTPANDA 指定）。
+// 应用通过 CDP（浏览器级 target，现代 Chrome/Edge 只认这条路）抓 cookie → 写 cookies.json
+// ＋ 自签 jwtToke ＋ 换出 openId/userId。
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
@@ -21,11 +21,10 @@ fn free_port() -> u16 {
         .unwrap_or(9400)
 }
 
-fn browser_cmd() -> (String, Vec<String>) {
+fn browser_cmd() -> String {
     if let Ok(lp) = std::env::var("UTALK_BROWSER_ENGINE") {
         if lp == "lightpanda" {
-            let exe = std::env::var("UTALK_LIGHTPANDA").unwrap_or_else(|_| "lightpanda".into());
-            return (exe, vec!["serve".into()]);
+            return std::env::var("UTALK_LIGHTPANDA").unwrap_or_else(|_| "lightpanda".into());
         }
     }
     let cands = [
@@ -34,9 +33,9 @@ fn browser_cmd() -> (String, Vec<String>) {
         "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     ];
     for c in cands {
-        if Path::new(c).exists() { return (c.to_string(), Vec::new()); }
+        if Path::new(c).exists() { return c.to_string(); }
     }
-    ("msedge".to_string(), Vec::new())
+    "msedge".to_string()
 }
 
 fn b64url(b: &[u8]) -> String { base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b) }
@@ -57,57 +56,88 @@ fn mint_jwt(open_id: &str) -> String {
     format!("{signing}.{}", b64url(&sig[..]))
 }
 
-fn cdp(ws_url: &str, method: &str, params: Value) -> Result<Value, String> {
-    let (mut ws, _) = tungstenite::connect(ws_url).map_err(|e| format!("CDP 连接失败: {e}"))?;
-    let req = json!({ "id": 1, "method": method, "params": params });
-    ws.send(tungstenite::Message::Text(req.to_string())).map_err(|e| e.to_string())?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        if std::time::Instant::now() > deadline { return Err("CDP 超时".into()); }
-        match ws.read() {
-            Ok(tungstenite::Message::Text(t)) => {
-                if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                    if v.get("id").and_then(|i| i.as_i64()) == Some(1) {
-                        if let Some(err) = v.get("error") {
-                            return Err(format!("CDP error: {err}"));
+/// 一条常驻的浏览器级 CDP 连接：现代 Edge/Chrome 的页面 target 直接连会连上但不回消息，
+/// 必须走 Target.createTarget + Target.attachToTarget(flatten) 拿到 sessionId 再发页面命令。
+struct Cdp {
+    ws: tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    id: i64,
+}
+
+impl Cdp {
+    fn connect(url: &str) -> Result<Self, String> {
+        let (ws, _) = tungstenite::connect(url).map_err(|e| format!("CDP 连接失败: {e}"))?;
+        // 关键：给底层 socket 设读超时，否则 read() 可能永久阻塞（浏览器崩了也醒不过来）
+        match ws.get_ref() {
+            tungstenite::stream::MaybeTlsStream::Plain(s) => {
+                let _ = s.set_read_timeout(Some(Duration::from_millis(1200)));
+                let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+            }
+            _ => {}
+        }
+        Ok(Cdp { ws, id: 0 })
+    }
+
+    fn call(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<Value, String> {
+        self.id += 1;
+        let my = self.id;
+        let mut msg = json!({ "id": my, "method": method, "params": params });
+        if let Some(s) = session { msg["sessionId"] = json!(s); }
+        self.ws.send(tungstenite::Message::Text(msg.to_string())).map_err(|e| format!("CDP 发送失败: {e}"))?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if std::time::Instant::now() > deadline { return Err(format!("CDP {method} 超时")); }
+            match self.ws.read() {
+                Ok(tungstenite::Message::Text(t)) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                        if v.get("id").and_then(|i| i.as_i64()) == Some(my) {
+                            if let Some(err) = v.get("error") { return Err(format!("CDP {method}: {err}")); }
+                            return Ok(v.get("result").cloned().unwrap_or(Value::Null));
                         }
-                        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
                     }
                 }
+                Ok(tungstenite::Message::Close(_)) => return Err("CDP 连接被关闭".into()),
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut => { /* 读到超时，继续等 */ }
+                Err(e) => return Err(format!("CDP 读失败: {e}")),
             }
-            Ok(_) => {}
-            Err(e) => return Err(format!("CDP 读失败: {e}")),
         }
     }
 }
 
-fn cookie_map(v: &Value) -> serde_json::Map<String, Value> {
+fn cookie_array(v: &Value) -> &[Value] {
+    v.get("cookies").and_then(|c| c.as_array()).map(|a| a.as_slice()).unwrap_or(&[])
+}
+
+fn cookie_map(cookies: &[Value]) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
-    if let Some(arr) = v.as_array() {
-        for c in arr {
-            let dom = c.get("domain").and_then(|d| d.as_str()).unwrap_or("");
-            if !dom.trim_start_matches('.').ends_with("unipus.cn") { continue; }
-            let name = c.get("name").and_then(|s| s.as_str()).unwrap_or("");
-            let val = c.get("value").and_then(|s| s.as_str()).unwrap_or("");
-            out.insert(name.to_string(), json!(val));
-        }
+    for c in cookies {
+        let dom = c.get("domain").and_then(|d| d.as_str()).unwrap_or("");
+        if !dom.trim_start_matches('.').ends_with("unipus.cn") { continue; }
+        let name = c.get("name").and_then(|s| s.as_str()).unwrap_or("");
+        let val = c.get("value").and_then(|s| s.as_str()).unwrap_or("");
+        out.insert(name.to_string(), json!(val));
     }
     out
 }
 
 /// 阻塞式登录，返回给人看的说明。调用方应放到独立线程里跑。
-pub fn login(env_dir: &Path, timeout_secs: u64) -> Result<String, String> {
+pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(&str)) -> Result<String, String> {
     std::fs::create_dir_all(env_dir.join(".browser")).map_err(|e| e.to_string())?;
     let port = free_port();
-    let (exe, mut args) = browser_cmd();
+    let exe = browser_cmd();
     let lightpanda = std::env::var("UTALK_BROWSER_ENGINE").map(|v| v == "lightpanda").unwrap_or(false);
 
+    let mut args: Vec<String> = Vec::new();
     if lightpanda {
-        args.push(format!("--host=127.0.0.1"));
+        args.push("serve".into());
+        args.push("--host=127.0.0.1".into());
         args.push(format!("--port={port}"));
     } else {
         args.push(format!("--remote-debugging-port={port}"));
         args.push(format!("--user-data-dir={}", env_dir.join(".browser").to_string_lossy()));
+        args.push("--remote-allow-origins=*".into());
         args.push("--no-first-run".into());
         args.push("--no-default-browser-check".into());
         args.push("--new-window".into());
@@ -117,80 +147,119 @@ pub fn login(env_dir: &Path, timeout_secs: u64) -> Result<String, String> {
         .stdout(Stdio::null()).stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("启动浏览器失败({exe}): {e}"))?;
+    println!("[login] browser pid={} cdp=127.0.0.1:{port}", child.id());
+    report("浏览器已打开，请在弹出的窗口里完成登录");
 
-    // 等 CDP 就绪
-    let mut ready = false;
-    for _ in 0..80 {
-        let r = ureq::get(&format!("http://127.0.0.1:{port}/json/version")).call();
-        if r.is_ok() { ready = true; break; }
-        sleep(Duration::from_millis(300));
-    }
-    if !ready {
-        let _ = child.kill();
-        return Err("浏览器 CDP 没起来".into());
-    }
-
-    // 自己开标签页，避免拿到首次运行的 edge:// 对话框
-    let ws_url = {
-        let mut found = None;
-        for _ in 0..40 {
-            let url = format!("http://127.0.0.1:{port}/json/new?{}", START_URL);
-            if let Ok(resp) = ureq::request("PUT", &url).call() {
-                if let Ok(body) = resp.into_string() {
-                    if let Ok(v) = serde_json::from_str::<Value>(&body) {
-                        if let Some(w) = v.get("webSocketDebuggerUrl").and_then(|s| s.as_str()) {
-                            found = Some(w.to_string());
-                            break;
-                        }
+    // 等 /json/version，拿浏览器级 WS 地址
+    let mut browser_ws = String::new();
+    for _ in 0..100 {
+        if let Ok(resp) = ureq::get(&format!("http://127.0.0.1:{port}/json/version")).timeout(Duration::from_secs(3)).call() {
+            if let Ok(body) = resp.into_string() {
+                if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                    if let Some(w) = v.get("webSocketDebuggerUrl").and_then(|s| s.as_str()) {
+                        browser_ws = w.to_string();
+                        break;
                     }
                 }
             }
-            sleep(Duration::from_millis(400));
         }
-        found.ok_or("拿不到标签页")?
-    };
+        sleep(Duration::from_millis(300));
+    }
+    if browser_ws.is_empty() {
+        let _ = child.kill();
+        return Err("浏览器 CDP 没起来（端口没响应）".into());
+    }
 
-    let _ = cdp(&ws_url, "Page.enable", json!({}));
-    let _ = cdp(&ws_url, "Page.navigate", json!({ "url": START_URL }));
+    let mut cdp = Cdp::connect(&browser_ws)?;
+    // 自己开一个标签页并附着（页面 target 直连在 Edge 158 上收不到回包）
+    let target = cdp.call("Target.createTarget", json!({ "url": START_URL }), None)
+        .map_err(|e| { let _ = child.kill(); format!("开标签页失败: {e}") })?;
+    let target_id = target.get("targetId").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let mut session = String::new();
+    if !target_id.is_empty() {
+        if let Ok(att) = cdp.call("Target.attachToTarget", json!({ "targetId": target_id, "flatten": true }), None) {
+            session = att.get("sessionId").and_then(|s| s.as_str()).unwrap_or("").to_string();
+        }
+    }
+    if !session.is_empty() {
+        let _ = cdp.call("Page.enable", json!({}), Some(&session));
+        let _ = cdp.call("Network.enable", json!({}), Some(&session));
+        let _ = cdp.call("Page.navigate", json!({ "url": START_URL }), Some(&session));
+    }
 
+    // 轮询浏览器级 cookie（Storage.getCookies 不依赖页面 target）
     let mut flat = serde_json::Map::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+    let t0 = std::time::Instant::now();
+    let deadline = t0 + Duration::from_secs(timeout_secs);
+    let mut ticks: u32 = 0;
+    let mut errs: u32 = 0;
     while std::time::Instant::now() < deadline {
-        if let Ok(res) = cdp(&ws_url, "Network.getAllCookies", json!({})) {
-            flat = cookie_map(&res);
-            let has = flat.contains_key("jwt") || flat.contains_key("UTalkSession");
-            if has { break; }
+        // 浏览器窗口被关掉/崩了就立刻报错，别在这儿空转（用户看到的"一直等待登录"就是这个）
+        if let Ok(Some(st)) = child.try_wait() {
+            return Err(format!("浏览器已关闭（退出码 {:?}），登录没有完成", st.code()));
+        }
+        match cdp.call("Storage.getCookies", json!({}), None) {
+            Ok(v) => { flat = cookie_map(cookie_array(&v)); errs = 0; }
+            Err(e) => {
+                errs += 1;
+                if let Ok(nc) = Cdp::connect(&browser_ws) {
+                    cdp = nc;
+                    report("CDP 连接已重建，继续等待登录");
+                    sleep(Duration::from_millis(500));
+                    continue;
+                }
+                if errs <= 3 { report(&format!("读取 cookie 出错：{e}")); }
+                if errs > 8 { return Err(format!("CDP 反复断开，登录中断：{e}")); }
+            }
+        }
+        if flat.contains_key("jwt") || flat.contains_key("UTalkSession") { break; }
+        ticks += 1;
+        if ticks % 4 == 0 {
+            report(&format!("等待登录…已等 {} 秒（当前 {} 个 cookie）", t0.elapsed().as_secs(), flat.len()));
         }
         sleep(Duration::from_millis(1500));
     }
     if !(flat.contains_key("jwt") || flat.contains_key("UTalkSession")) {
         let _ = child.kill();
-        return Err("等不到登录态（超时）".into());
+        return Err(format!("等不到登录态（{} 秒超时，只看到 {} 个 cookie）", timeout_secs, flat.len()));
     }
-    // 访问一次播放器页，补 sessionid / csrftoken
-    let _ = cdp(&ws_url, "Page.navigate", json!({ "url": format!("{HOST}/_utalk_default/pc.html?cid=1059146") }));
-    sleep(Duration::from_secs(5));
-    if let Ok(res) = cdp(&ws_url, "Network.getAllCookies", json!({})) {
-        for (k, v) in cookie_map(&res) { flat.insert(k, v); }
+
+    report("已检测到登录 cookie，正在补播放器会话");
+    if !session.is_empty() {
+        let _ = cdp.call("Page.navigate", json!({ "url": format!("{HOST}/_utalk_default/pc.html?cid={class_id}") }), Some(&session));
+    }
+    sleep(Duration::from_secs(4));
+    for _ in 0..6 {
+        if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
+            for (k, v) in cookie_map(cookie_array(&v)) { flat.insert(k, v); }
+        }
+        if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
+        sleep(Duration::from_millis(1500));
     }
 
     let get = |k: &str| flat.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let hdr = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
     let mut open_id = String::new();
     let mut user_id: i64 = 0;
-    if let Some(v) = ureq::get(&format!("{HOST}/auth/api/user"))
-        .set("Cookie", &hdr)
-        .set("X-CSRFTOKEN", &get("csrftoken"))
-        .set("uni-client-ver", "12040")
-        .set("Content-type", "application/json")
-        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36")
-        .call()
-        .ok()
-        .and_then(|resp| resp.into_string().ok())
-        .and_then(|body| serde_json::from_str::<Value>(&body).ok())
-    {
-        open_id = v.get("open_id").and_then(|s| s.as_str()).unwrap_or("").to_string();
-        user_id = v.get("user_id").and_then(|n| n.as_i64()).unwrap_or(0);
+    for attempt in 0..3 {
+        if let Some(v) = ureq::get(&format!("{HOST}/auth/api/user"))
+            .timeout(Duration::from_secs(20))
+            .set("Cookie", &hdr)
+            .set("X-CSRFTOKEN", &get("csrftoken"))
+            .set("uni-client-ver", "12040")
+            .set("Content-type", "application/json")
+            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36")
+            .call()
+            .ok()
+            .and_then(|resp| resp.into_string().ok())
+            .and_then(|body| serde_json::from_str::<Value>(&body).ok())
+        {
+            open_id = v.get("open_id").and_then(|s| s.as_str()).unwrap_or("").to_string();
+            user_id = v.get("user_id").and_then(|n| n.as_i64()).unwrap_or(0);
+        }
+        if !open_id.is_empty() { break; }
+        report(&format!("已拿到 cookie，但还没换到用户信息（第 {} 次）", attempt + 1));
+        sleep(Duration::from_secs(2));
     }
 
     let out = json!({
@@ -214,7 +283,11 @@ pub fn login(env_dir: &Path, timeout_secs: u64) -> Result<String, String> {
     f.write_all(serde_json::to_string_pretty(&out).unwrap_or_default().as_bytes()).map_err(|e| e.to_string())?;
 
     let _ = child.kill();
-    Ok(format!("登录成功：openId={} userId={}", open_id, if user_id > 0 { user_id.to_string() } else { "?".into() }))
+    if open_id.is_empty() {
+        Ok("cookie 已保存，但没能换到 open_id（登录可能只完成了一半，建议重登一次）".into())
+    } else {
+        Ok(format!("登录成功：openId={} userId={}", open_id, user_id))
+    }
 }
 
 pub fn env_login_status(env_dir: &Path) -> (bool, i64) {
@@ -223,6 +296,3 @@ pub fn env_login_status(env_dir: &Path) -> (bool, i64) {
         .and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
     (ck.get("jwtToke").is_some() && expire > super::store::now(), expire)
 }
-
-#[allow(dead_code)]
-pub fn browser_path() -> PathBuf { PathBuf::from(browser_cmd().0) }

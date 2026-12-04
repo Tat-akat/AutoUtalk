@@ -55,9 +55,12 @@ pub fn spawn(root: PathBuf, env: String, args: Vec<String>, runs: Runs) -> Resul
     if !script.exists() { return Err(format!("找不到 {}", script.display())); }
 
     let mut cmd = Command::new(node_bin(&root));
+    let (cid, class_id) = super::course::course_of(&dir);
     cmd.arg(&script)
         .args(&args)
         .env("UTALK_HOME", &dir)
+        .env("UTALK_COURSE_ID", cid)
+        .env("UTALK_CLASS_ID", class_id)
         .current_dir(&root)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

@@ -59,7 +59,9 @@
   function setDot(cls) { dot.className = 'dot ' + cls; }
   function cur() {
     const m = location.hash.match(/courseware\/([^/]+)\/([^/]+)\/([^/]+)/);
-    return m ? { unit: m[1], node: m[2], gid: m[3] } : {};
+    const c = location.hash.match(/^#\/(course-v1:[^/]+)/);
+    const q = (location.search || '').match(/[?&]cid=(\d+)/);
+    return m ? { unit: m[1], node: m[2], gid: m[3], courseId: c ? c[1] : null, classId: q ? q[1] : null } : {};
   }
   async function j(p, opt) {
     const r = await fetch(API + p, Object.assign({ cache: 'no-store' }, opt || {}));
@@ -113,13 +115,13 @@
     if (act === 'min') { const b = el.querySelector('.bd'); b.style.display = b.style.display === 'none' ? '' : 'none'; return; }
     if (act === 'this') {
       if (!c.gid) { meta.textContent = '请先打开某个课时（URL 里要有 courseware/…）'; return; }
-      post({ groups: [c.gid], force: true, reload: true });
+      post({ groups: [c.gid], force: true, reload: true, courseId: c.courseId, classId: c.classId });
     }
     if (act === 'unit') {
       if (!c.unit) { meta.textContent = '拿不到当前章（URL 里要有 courseware/…）'; return; }
-      post({ unit: c.unit });
+      post({ unit: c.unit, courseId: c.courseId, classId: c.classId });
     }
-    if (act === 'all') post({ all: true });
+    if (act === 'all') post({ all: true, courseId: c.courseId, classId: c.classId });
     if (act === 'stop') j('/api/stop', { method: 'POST' }).then(() => { meta.textContent = '已请求停止'; poll(); });
   });
 
