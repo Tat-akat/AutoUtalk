@@ -51,8 +51,9 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
   <span class="tag">内置浏览器</span>
   <button onclick="openShell()">打开内置浏览器</button>
   <button class="ghost" onclick="harvestShell()">已登录，抓取登录态</button>
-  <span id="shellName" style="color:#8b98a8;max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span>
-  <span style="color:#5c6a78;font-size:12px">在里面登录 / 选课 / 选课时，应用自动识别课程与当前题目</span>
+  <span id="loginState" style="color:#8b98a8">未登录</span>
+  <span id="shellName" style="color:#8b98a8;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span>
+  <span id="loginMsg" style="color:#7fd1a0;flex:1;min-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
 </div>
 <div id="aibar">
   <span class="tag">课程</span>
@@ -104,7 +105,7 @@ async function boot(){
   const saved=localStorage.getItem('env')||envs[0].id;
   $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?' (过期)':''}</option>`).join('');
   $('env').onchange=()=>{localStorage.setItem('env',$('env').value);refresh(true);aiLoad();courseLoad()};
-  refresh(true);aiLoad();courseLoad();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
+  refresh(true);aiLoad();courseLoad();loginPoll();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
 }
 async function courseLoad(){
   if(!curEnv())return;
@@ -126,16 +127,28 @@ async function openShell(){
 }
 async function harvestShell(){
   if(!curEnv())return;
-  $('shellName').textContent='正在读取内置浏览器的登录态…';
+  $('loginMsg').style.color='#c6d2de';
+  $('loginMsg').textContent='正在读取内置浏览器的登录态…（最多 15 秒）';
   const r=await api('/api/shell/harvest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
-  $('shellName').textContent=r.ok?(r.msg||'已抓取'):(r.error||'抓取失败');
-  if(r.ok){refresh(true);courseLoad()}
+  $('loginMsg').style.color=r.ok?'#7fd1a0':'#e08b7a';
+  $('loginMsg').textContent=r.ok?(r.msg||'已抓取'):(r.error||'抓取失败');
+  if(r.ok){refresh(true);courseLoad();loginPoll();}
+}
+async function loginPoll(){
+  if(!curEnv())return;
+  try{
+    const st=await api('/api/login/status?env='+curEnv());
+    if(st.busy){$('loginState').textContent='等待登录…';$('loginState').style.color='#e0c07a'}
+    else if(st.logged){$('loginState').textContent='已登录'+(st.userId?' · uid '+st.userId:'');$('loginState').style.color='#7fd1a0'}
+    else{$('loginState').textContent='未登录';$('loginState').style.color='#e08b7a'}
+  }catch(e){}
 }
 async function shellPoll(){
   if(!curEnv())return;
+  loginPoll();
   try{
     const s=await api('/api/shell?env='+curEnv());
-    if(!s.open){$('shellName').textContent='—';return}
+    if(!s.open){$('shellName').textContent='窗口未打开';return}
     const u=s.url||'';
     if(u.includes('courseware/')) $('shellName').textContent='课时页 · '+(s.courseId||'')+(s.classId?' / '+s.classId:'');
     else if(u.includes('utalk')) $('shellName').textContent='Utalk 首页 / 课程页';
