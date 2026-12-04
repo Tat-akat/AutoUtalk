@@ -1,6 +1,6 @@
 ﻿[package]
 name = "utalk-studio"
-version = "1.7.1"
+version = "1.7.2"
 edition = "2021"
 description = "Utalk å£è¯­è¯¾å¤šè´¦å·è‡ªåŠ¨åŒ–å·¥ä½œå°ï¼ˆè½»é‡ Rust ç‰ˆï¼‰"
 
