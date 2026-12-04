@@ -195,3 +195,66 @@ pub fn ai_save(dir: &Path, body: &Value) -> std::io::Result<()> {
     let _ = fs::create_dir_all(dir);
     fs::write(dir.join("ai.json"), serde_json::to_string_pretty(&cur).unwrap_or_default())
 }
+
+// ---------------- TTS 配置（tts.json：provider/sapi/mimo/openai） ----------------
+
+pub fn tts_load(env: &Path, root: &Path) -> Value {
+    let pick = |p: PathBuf| fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let mut v = pick(root.join("tts.json")).unwrap_or_else(|| json!({}));
+    if let Some(own) = pick(env.join("tts.json")) {
+        if let (Some(a), Some(b)) = (v.as_object_mut(), own.as_object()) {
+            for (k, val) in b { a.insert(k.clone(), val.clone()); }
+        }
+    }
+    v
+}
+
+/// 只覆盖传入的非空字段；mimo.voice 可以是预置音色名，也可以是样本音频路径（voiceclone）
+pub fn tts_save(dir: &Path, body: &Value) -> std::io::Result<()> {
+    let mut cur = fs::read_to_string(dir.join("tts.json")).ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    let obj = cur.as_object_mut().map(|o| {
+        o.entry("sapi").or_insert_with(|| json!({}));
+        o.entry("mimo").or_insert_with(|| json!({}));
+        o.entry("openai").or_insert_with(|| json!({}));
+        o
+    });
+    if let Some(o) = obj {
+        if let Some(p) = body.get("provider").and_then(|v| v.as_str()) {
+            if !p.is_empty() { o.insert("provider".into(), json!(p)); }
+        }
+        let mut sub = |key: &str, fields: &[&str]| {
+            if let Some(src) = body.get(key).and_then(|v| v.as_object()) {
+                if let Some(dst) = o.get_mut(key).and_then(|v| v.as_object_mut()) {
+                    for f in fields {
+                        if let Some(val) = src.get(*f) {
+                            let keep = match val {
+                                Value::String(s) => !s.is_empty(),
+                                Value::Number(_) => true,
+                                _ => false,
+                            };
+                            if keep { dst.insert((*f).to_string(), val.clone()); }
+                        }
+                    }
+                }
+            }
+        };
+        sub("sapi", &["voice", "rate"]);
+        sub("mimo", &["base", "model", "voice", "style", "key"]);
+        sub("openai", &["base", "model", "voice", "key", "header", "format"]);
+    }
+    let _ = fs::create_dir_all(dir);
+    fs::write(dir.join("tts.json"), serde_json::to_string_pretty(&cur).unwrap_or_default())
+}
+
+/// 克隆样本体检：存在、扩展名 mp3/wav、<=10MB
+pub fn sample_check(path: &str) -> Result<String, String> {
+    let p = Path::new(path);
+    if !p.exists() { return Err(format!("找不到文件：{}", path)); }
+    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    if ext != "mp3" && ext != "wav" { return Err(format!("只支持 mp3 / wav，当前是 .{}", ext)); }
+    let size = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    if size > 10 * 1024 * 1024 { return Err(format!("样本太大（{:.1} MB > 10 MB），请裁短或降码率", size as f64 / 1048576.0)); }
+    Ok(format!("{} · {:.0} KB", p.file_name().and_then(|s| s.to_str()).unwrap_or("sample"), size as f64 / 1024.0))
+}

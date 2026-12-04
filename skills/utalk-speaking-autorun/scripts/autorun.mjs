@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve, join } from 'node:path';
 import { CID, loadCookies, makeClient, decrypt, sleep } from './utalk_api.mjs';
 import { runJobs, evalText, stripHtml } from './tts_eval.mjs';
+import { resolveTtsConfig, describeTts, checkSample } from './tts_provider.mjs';
 import { loadAIConfig, aiReady, aiAnswer, describeAI } from './ai.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));// 多环境：UTALK_HOME 指向某个账号的数据目录（cookies/results/tts/run_report 都落在那里）
@@ -44,7 +45,12 @@ const opts = {
   voice: args.voice || process.env.TTS_VOICE || process.env.MIMO_VOICE || null,
   style: args.style || process.env.MIMO_STYLE,
   rate: args.rate === undefined ? undefined : Number(args.rate),
-  tts: args.tts || process.env.TTS_PROVIDER || 'sapi',
+  tts: args.tts || process.env.TTS_PROVIDER || null,   // sapi / mimo / openai / custom（null=读 tts.json）
+  ttsModel: args['tts-model'] || null,
+  ttsBase: args['tts-base'] || null,
+  ttsClone: args['tts-clone'] || args['tts-clone-file'] || null,
+  ttsKey: args['tts-key'] || null,
+  ttsStyle: args['tts-style'] || null,
   role: args.role || null,
   mcqFile: args.mcq || join(DATA, 'mcq_answers.json'),
   noTts: !!(args['no-tts'] || args.noTts),
@@ -58,8 +64,51 @@ if (args['ai-model']) opts.aiCfg.model = args['ai-model'];
 if (args['ai-base']) opts.aiCfg.base = args['ai-base'];
 opts.useAi = opts.ai && aiReady(opts.aiCfg);
 
+// ---- TTS 配置：tts.json + 命令行覆盖（--tts / --tts-model / --tts-base / --tts-clone / --tts-key）----
+opts.ttsCfg = resolveTtsConfig(DATA);
+if (opts.tts) opts.ttsCfg.provider = opts.tts;
+if (opts.ttsCfg.provider === 'mimo') {
+  if (opts.ttsModel) opts.ttsCfg.mimo.model = opts.ttsModel;
+  if (opts.ttsBase) opts.ttsCfg.mimo.base = opts.ttsBase;
+  if (opts.ttsKey) opts.ttsCfg.mimo.key = opts.ttsKey;
+  if (opts.ttsStyle) opts.ttsCfg.mimo.style = opts.ttsStyle;
+  if (opts.ttsClone) { opts.ttsCfg.mimo.voice = opts.ttsClone; opts.ttsCfg.mimo.model = opts.ttsModel || 'mimo-v2.5-tts-voiceclone'; }
+} else if (opts.ttsCfg.provider === 'openai') {
+  if (opts.ttsModel) opts.ttsCfg.openai.model = opts.ttsModel;
+  if (opts.ttsBase) opts.ttsCfg.openai.base = opts.ttsBase;
+  if (opts.ttsKey) opts.ttsCfg.openai.key = opts.ttsKey;
+}
+opts.tts = opts.ttsCfg.provider;
+if (opts.ttsCfg.provider === 'mimo' && /\.(mp3|wav)$/i.test(String(opts.ttsCfg.mimo.voice || ''))) {
+  const chk = checkSample(opts.ttsCfg.mimo.voice);
+  if (!chk.ok) throw new Error('克隆样本有问题：' + chk.msg);
+  if (!opts.dry) console.log('[tts] ' + chk.msg);
+}
+
 const log = (...a) => console.log(...a);
-const ck = loadCookies();
+// 未登录时给出可执行的提示，而不是 ENOENT 堆栈
+const ckFile = join(DATA, 'cookies.json');
+if (!existsSync(ckFile)) {
+  console.error('');
+  console.error('ERROR 这个环境还没有登录（找不到 ' + ckFile + '）');
+  console.error('  1) 软件里点「打开内置浏览器」，在弹出的窗口里登录 Utalk');
+  console.error('  2) 回到主界面点「已登录，抓取登录态」，顶栏显示「已登录 · uid …」');
+  console.error('  3) 再点「跑选中 / 跑当前章 / 全部未完成」');
+  console.error('  注意：每个环境（账号）要各自登录一次，cookies 不互通。');
+  process.exit(2);
+}
+let ckRaw;
+try { ckRaw = JSON.parse(readFileSync(ckFile, 'utf8')); } catch (e) {
+  console.error('ERROR cookies.json 读不出来或不是合法 JSON（' + ckFile + '）：' + e.message);
+  console.error('  重新点一次「已登录，抓取登录态」会覆盖它。');
+  process.exit(2);
+}
+if (!ckRaw['ucontent.unipus.cn'] || !ckRaw['ucontent.unipus.cn'].csrftoken) {
+  console.error('ERROR cookies.json 里没有 ucontent.unipus.cn 的 csrftoken —— 登录没抓全。');
+  console.error('  在内置浏览器里重新登录后点一次「已登录，抓取登录态」。');
+  process.exit(2);
+}
+const ck = ckRaw;
 const client = makeClient(ck, { log: () => {} });
 
 function parseArgs(argv) {
@@ -372,7 +421,7 @@ const pureGroups = selected.filter(g => g.tab !== 'task');
 
 const report = [];
 if (!opts.pureOnly) {
-  log(`tts=${opts.tts}  ai=${opts.useAi ? describeAI(opts.aiCfg) : 'off'}`);
+  log(`tts=${describeTts(opts.ttsCfg)}  ai=${opts.useAi ? describeAI(opts.aiCfg) : 'off'}`);
   log(`task groups: ${taskGroups.map(g => g.id).join(', ')}`);
   for (const g of taskGroups) {
     try { await runGroup(g.id, { name: g.name, unit: g.unit }, report); }
