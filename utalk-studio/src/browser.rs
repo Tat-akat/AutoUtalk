@@ -125,6 +125,11 @@ pub fn open_shell(env_dir: &Path, url: &str) -> Result<u16, String> {
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
         "--disable-features=Translate,msEdgeSplitScreen".into(),
+        // 课时页会调 getWorkerMedia 初始化录音机；自动放行 + 假设备，避免系统级 "Permission denied by system" 弹窗
+        "--use-fake-ui-for-media-stream".into(),
+        "--use-fake-device-for-media-stream".into(),
+        "--autoplay-policy=no-user-gesture-required".into(),
+        "--disable-notifications".into(),
     ];
     Command::new(&exe).args(&args)
         .stdout(Stdio::null()).stderr(Stdio::null())
@@ -346,21 +351,47 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
     }
 
     report("已检测到登录 cookie，正在补播放器会话");
-    if !session.is_empty() {
-        let _ = cdp.call("Page.navigate", json!({ "url": format!("{HOST}/_utalk_default/pc.html?cid={class_id}") }), Some(&session));
-    }
-    sleep(Duration::from_secs(4));
-    for _ in 0..6 {
-        if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
-            for (k, v) in cookie_map(cookie_array(&v)) { flat.insert(k, v); }
-        }
-        if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
-        sleep(Duration::from_millis(1500));
-    }
+    // 不再让浏览器跳播放器页（那会触发页面初始化录音机 → "Permission denied by system"），
+    // 改成服务端直接拉一次播放器页，从 Set-Cookie 里取 sessionid / csrftoken / ucontent
+    bootstrap_session(&mut flat, class_id);
 
     let msg = persist(env_dir, &flat);
     let _ = child.kill();
     msg
+}
+
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// 用已有 cookie 直接请求播放器页，把 Set-Cookie 里的会话 cookie 并进 flat
+fn bootstrap_session(flat: &mut serde_json::Map<String, Value>, class_id: &str) {
+    let hdr = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
+    let mut take = |resp: ureq::Response, flat: &mut serde_json::Map<String, Value>| {
+        for c in resp.all("set-cookie") {
+            if let Some(nv) = c.split(';').next() {
+                if let Some((k, v)) = nv.split_once('=') {
+                    let (k, v) = (k.trim(), v.trim());
+                    if k.is_empty() || v.is_empty() { continue; }
+                    flat.insert(k.to_string(), json!(v));
+                }
+            }
+        }
+    };
+    let url = format!("{HOST}/_utalk_default/pc.html?cid={class_id}");
+    if let Ok(r) = ureq::get(&url).timeout(Duration::from_secs(25))
+        .set("Cookie", &hdr).set("User-Agent", UA)
+        .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .call()
+    { take(r, flat); }
+    // 播放器页没给 csrftoken 时，再用 API 请求兜一次
+    if !flat.contains_key("csrftoken") || !flat.contains_key("sessionid") {
+        let hdr2 = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
+        if let Ok(r) = ureq::get(&format!("{HOST}/auth/api/user")).timeout(Duration::from_secs(20))
+            .set("Cookie", &hdr2).set("User-Agent", UA)
+            .set("X-CSRFTOKEN", flat.get("csrftoken").and_then(|v| v.as_str()).unwrap_or(""))
+            .set("uni-client-ver", "12040")
+            .call()
+        { take(r, flat); }
+    }
 }
 
 /// 把 CDP 读到的 cookie 落成 cookies.json，并换出 openId/userId
@@ -436,26 +467,9 @@ pub fn harvest(env_dir: &Path, port: u16, class_id: &str) -> Result<String, Stri
         if i == 19 { return Err("内置浏览器里还没登录（没看到 jwt cookie）：先在窗口里登进去再点这里".into()); }
         sleep(Duration::from_millis(600));
     }
-    // 让内置浏览器顺路访问一下播放器页，补 sessionid / csrftoken（这份 cookie 只在 ucontent 域）
-    if let Ok(r) = ureq::get(&format!("http://127.0.0.1:{port}/json/list")).timeout(Duration::from_secs(3)).call() {
-        if let Ok(txt) = r.into_string() {
-            if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&txt) {
-                if let Some(t) = arr.iter().find(|x| x.get("type").and_then(|v| v.as_str()) == Some("page")) {
-                    if let (Some(tid), true) = (t.get("id").and_then(|v| v.as_str()), true) {
-                        if let Ok(a) = cdp.call("Target.attachToTarget", json!({ "targetId": tid, "flatten": true }), None) {
-                            if let Some(sess) = a.get("sessionId").and_then(|v| v.as_str()) {
-                                let _ = cdp.call("Page.navigate", json!({ "url": format!("{HOST}/_utalk_default/pc.html?cid={class_id}") }), Some(sess));
-                                sleep(Duration::from_secs(3));
-                                if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
-                                    for (k, v) in cookie_map(cookie_array(&v)) { flat.insert(k, v); }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // 关键：不要让这个窗口跳播放器页（那页会去开录音机 → "Permission denied by system" 弹窗），
+    // sessionid / csrftoken 用服务端请求补，见 bootstrap_session
+    bootstrap_session(&mut flat, class_id);
     persist(env_dir, &flat)
 }
 
