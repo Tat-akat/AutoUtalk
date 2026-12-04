@@ -12,7 +12,7 @@
 
 ## 下载
 
-- **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.1/AutoUtalk.Studio.zip) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
+- **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.2/AutoUtalk.Studio.zip) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
 - **控制台 + 插件（交付物 1）**：clone 仓库 → `utalk\部署\一键部署.bat`
 - **技能包（Skill）**：[`utalk-speaking-autorun.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.1/utalk-speaking-autorun.zip) —— 给 agent 用的一键技能，装进技能库后直接说「把四级口语开口说跑完」
 - 源码：`git clone https://github.com/Tat-akat/AutoUtalk.git`
@@ -41,6 +41,10 @@
 ---
 
 ## 更新日志
+
+### v1.7.2
+
+- 修「抓取登录态后窗口跳走 + 弹 录音机初始化错误: Permission denied by system」：抓取不再导航内置浏览器到播放器页（改服务端 Set-Cookie），并给窗口加 fake media 权限参数
 
 ### v1.7.1
 
