@@ -27,15 +27,71 @@ fn browser_cmd() -> String {
             return std::env::var("UTALK_LIGHTPANDA").unwrap_or_else(|_| "lightpanda".into());
         }
     }
-    let cands = [
-        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    // 1) 明确的 Chromium 内核浏览器（app 模式 + CDP 都要它）
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let mut cands: Vec<String> = vec![
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe".into(),
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe".into(),
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe".into(),
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe".into(),
+        format!("{local}\\Google\\Chrome\\Application\\chrome.exe"),
+        format!("{local}\\Microsoft\\Edge\\Application\\msedge.exe"),
+        format!("{local}\\Chromium\\Application\\chrome.exe"),
+        "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe".into(),
+        "C:\\Program Files\\Vivaldi\\Application\\vivaldi.exe".into(),
     ];
-    for c in cands {
-        if Path::new(c).exists() { return c.to_string(); }
+    for c in &cands {
+        if Path::new(c).exists() { return c.clone(); }
     }
+    // 2) 用户默认浏览器的可执行文件（注册表 UrlAssociations → ProgId → shell\open\command）
+    if let Some(exe) = default_browser_exe() {
+        cands.insert(0, exe.clone());
+        return exe;
+    }
+    // 3) 交给系统解析
     "msedge".to_string()
+}
+
+fn is_chromium(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    ["msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "chromium.exe", "opera.exe", "yandex.exe", "browser.exe"]
+        .iter().any(|k| p.contains(k))
+}
+
+/// ProgId 里的厂商名（ChromeHTML / MSEdgeHTM / YandexHTML / BraveHTML / VivaldiHTM / ChromiumHTM）
+fn prog_is_chromium(prog: &str) -> bool {
+    let p = prog.to_ascii_lowercase();
+    ["chromehtml", "msedgehtm", "msedge", "yandexhtml", "bravehtml", "vivaldi", "chromiumhtm", "operastable", "operahtml"]
+        .iter().any(|k| p.contains(k))
+}
+
+fn reg_query(args: &[&str]) -> Option<String> {
+    let out = Command::new("reg").args(args).output().ok()?;
+    if !out.status.success() { return None; }
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// 读「默认浏览器」的可执行文件路径（只认 Chromium 内核；Firefox 之类返回 None）
+pub fn default_browser_exe() -> Option<String> {
+    let q = reg_query(&[
+        "query",
+        "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice",
+        "/v", "ProgId",
+    ])?;
+    let prog = q.split_whitespace().last()?.trim().to_string();
+    if prog.is_empty() { return None; }
+    let cmd = reg_query(&["query", &format!("HKCR\\{prog}\\shell\\open\\command"), "/ve"])?;
+    // 值形如:  C:\...\chrome.exe" -- "%1"
+    let line = cmd.lines().find(|l| l.contains(".exe"))?.to_string();
+    let start = line.find(|c: char| c == '"' || c.is_ascii_alphabetic())?;
+    let rest = &line[start..];
+    let exe = if let Some(stripped) = rest.strip_prefix('"') {
+        stripped.split('"').next()?.to_string()
+    } else {
+        rest.split(".exe").next().map(|s| format!("{s}.exe"))?
+    };
+    let exe = exe.trim().to_string();
+    if Path::new(&exe).exists() && (is_chromium(&exe) || prog_is_chromium(&prog)) { Some(exe) } else { None }
 }
 
 fn b64url(b: &[u8]) -> String { base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b) }
@@ -56,6 +112,11 @@ pub fn open_shell(env_dir: &Path, url: &str) -> Result<u16, String> {
     }
     let port = free_port();
     let exe = browser_cmd();
+    if !Path::new(&exe).exists() && !is_chromium(&exe) {
+        return Err(format!(
+            "这台电脑上没找到 Chromium 内核浏览器（Edge / Chrome / Brave / Vivaldi）。默认浏览器是 Firefox 也用不了 app 模式。请装一个 Edge 或 Chrome，或把默认浏览器设为它们。当前解析到：{exe}"
+        ));
+    }
     let args = vec![
         format!("--app={url}"),
         format!("--remote-debugging-port={port}"),
