@@ -47,6 +47,33 @@
 
 ## 更新日志
 
+### v1.7.6
+
+- 修「cookie 已保存，但没能换到 open_id」：同名 cookie 以前按名字覆盖，`utalk.unipus.cn` 的 `csrftoken` 会把 `ucontent.unipus.cn` 那份盖掉，导致 `/auth/api/user` 被拒；
+  现在按域权威度取值（`sessionid/csrftoken/ucontent` 优先 ucontent 域，`jwt/SSO*` 优先 `.unipus.cn`）
+- 等 `jwt` 或（`sessionid` + `csrftoken`）都到齐再收工（不再看到 `UTalkSession` 就以为登好了）
+- 认证请求补 `Referer` / `Origin` / `X-Requested-With`，回收响应里的 `set-cookie` 后重试 4 次
+- 抓取失败时在环境目录写 `login-debug.json`（有哪些 cookie、状态码、响应片段），提示也改成具体缺哪一块
+
+### v1.7.5
+
+- 未登录不再抛 `ENOENT ... cookies.json`：runner / 控制台 / Studio 三层前置检查，直接给出「①打开内置浏览器 ②登录 ③抓取登录态」三步指引并退出
+- `cookies.json` 存在但缺 `csrftoken` 时单独提示「不完整，重新登录后点抓取」
+- 启动失败原因写进日志面板（不再只弹一次 alert）
+
+### v1.7.4
+
+- 重做应用内更新：点「检查更新」后弹出进度面板，实时显示「正在连接 / 已下载 x / 34.5 MB（n%）/ 正在解压 / 正在替换」
+- 修更新"看起来跑完但版本没变"：压缩包解压目录定位错误导致 `xcopy` 从空目录复制；现在解到独立 staging 目录，校验 `utalk-studio.exe` 与 `utalk\autorun.mjs` 齐全后才替换
+- 替换脚本等旧进程真正退出（tasklist 轮询），失败保留旧版并写 `updates\apply.log`；成功后自动重启并显示「已更新到 vX」
+- 启动时读 `pending.json`：版本对不上会红字提示「更新没有生效，当前还在 vX」，不再静默
+
+### v1.7.3
+
+- 修「点抓取登录态后提示一闪就没、看起来什么都没发生」：抓取结果显示在独立一行，不再被每 2.5 秒的内置浏览器轮询覆盖
+- 顶栏新增登录状态：`未登录` / `等待登录…` / `已登录 · uid …`
+- 抓取过程提示（最多 15 秒）全程可见，成功绿色、失败红色并写明原因
+
 ### v1.7.2
 
 - 修「抓取登录态后窗口跳走 + 弹 录音机初始化错误: Permission denied by system」：抓取不再导航内置浏览器到播放器页（改服务端 Set-Cookie），并给窗口加 fake media 权限参数
@@ -218,12 +245,13 @@ skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + scr
 
 ## 技能包（Skill）
 
-`skills/utalk-speaking-autorun/` 是同一套内核的 **agent 技能**版本：装上之后不用敲命令，直接说
+技能包已独立成库：[**Tat-akat/Utalk-Leaner**](https://github.com/Tat-akat/Utalk-Leaner)（Utalk 学习工具，利用 AI 工具辅助英语学习）。
+`SKILL.md` 是同一套内核的 **agent 技能**版本：装上之后不用敲命令，直接说
 「把四级口语开口说跑完 / 帮我把这门口语课做了」，agent 会自己读 `SKILL.md` 走完整流程。
 
-- 直接下载：[`utalk-speaking-autorun.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.7.1/utalk-speaking-autorun.zip)（SKILL.md 在压缩包根目录）
-- 装法一（技能管理器）：`skill_manager_import("…\utalk-speaking-autorun.zip")`
-- 装法二（手动）：把目录拷到 `~/.dsh/skill-manager/library/utalk-speaking-autorun/`，再在工作区里启用
+- clone：`git clone https://github.com/Tat-akat/Utalk-Leaner.git`
+- 装法一（技能管理器）：把含 `SKILL.md` 的目录拷到 `~/.dsh/skill-manager/library/utalk-speaking-autorun/`，再在工作区启用
+- 装法二（zip）：把该目录打包后用 `skill_manager_import("…\utalk-speaking-autorun.zip")`
 - 装法三（脚本直接用）：`node scripts/autorun.mjs --all`
 
 技能里的 `scripts/` 与 `utalk/` 是同一份代码；`SKILL.md` 里额外写了协议要点（`v3/submit` 的 body、clio WebSocket 帧格式、`scoreConsistency` 校验、AES 解密）与踩坑，方便 agent 自己排错。
