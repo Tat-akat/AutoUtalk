@@ -59,7 +59,29 @@ if (args['ai-base']) opts.aiCfg.base = args['ai-base'];
 opts.useAi = opts.ai && aiReady(opts.aiCfg);
 
 const log = (...a) => console.log(...a);
-const ck = loadCookies();
+// 未登录时给出可执行的提示，而不是 ENOENT 堆栈
+const ckFile = join(DATA, 'cookies.json');
+if (!existsSync(ckFile)) {
+  console.error('');
+  console.error('ERROR 这个环境还没有登录（找不到 ' + ckFile + '）');
+  console.error('  1) 软件里点「打开内置浏览器」，在弹出的窗口里登录 Utalk');
+  console.error('  2) 回到主界面点「已登录，抓取登录态」，顶栏显示「已登录 · uid …」');
+  console.error('  3) 再点「跑选中 / 跑当前章 / 全部未完成」');
+  console.error('  注意：每个环境（账号）要各自登录一次，cookies 不互通。');
+  process.exit(2);
+}
+let ckRaw;
+try { ckRaw = JSON.parse(readFileSync(ckFile, 'utf8')); } catch (e) {
+  console.error('ERROR cookies.json 读不出来或不是合法 JSON（' + ckFile + '）：' + e.message);
+  console.error('  重新点一次「已登录，抓取登录态」会覆盖它。');
+  process.exit(2);
+}
+if (!ckRaw['ucontent.unipus.cn'] || !ckRaw['ucontent.unipus.cn'].csrftoken) {
+  console.error('ERROR cookies.json 里没有 ucontent.unipus.cn 的 csrftoken —— 登录没抓全。');
+  console.error('  在内置浏览器里重新登录后点一次「已登录，抓取登录态」。');
+  process.exit(2);
+}
+const ck = ckRaw;
 const client = makeClient(ck, { log: () => {} });
 
 function parseArgs(argv) {

@@ -227,6 +227,20 @@ fn main() {
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
                 if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                // 未登录就直接给可执行的提示，不要把 ENOENT 丢进日志
+                let ckf = dir.join("cookies.json");
+                if !ckf.exists() {
+                    err_resp(req, 400, "这个环境还没有登录（找不到 cookies.json）。步骤：① 点「打开内置浏览器」，在弹出的窗口里登录 Utalk；② 回主界面点「已登录，抓取登录态」，顶栏变绿「已登录 · uid …」；③ 再点「跑选中」。每个账号环境要各登录一次。");
+                    continue;
+                }
+                let has_csrf = std::fs::read_to_string(&ckf).ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .map(|v| v.get("ucontent.unipus.cn").and_then(|d| d.get("csrftoken")).and_then(|s| s.as_str()).map(|s| !s.is_empty()).unwrap_or(false))
+                    .unwrap_or(false);
+                if !has_csrf {
+                    err_resp(req, 400, "cookies.json 不完整（没有 ucontent.unipus.cn 的 csrftoken）—— 在内置浏览器里重新登录后点一次「已登录，抓取登录态」。");
+                    continue;
+                }
                 let mut a: Vec<String> = Vec::new();
                 let groups = s(&v, "groups");
                 if !groups.is_empty() { a.push("--groups".into()); a.push(groups); }

@@ -61,6 +61,8 @@ function startRun(env, argv) {
   const dir = envDir(env);
   const st = runs.get(env) || { lines: [] };
   if (st.proc) return { ok: false, error: '该环境已在运行' };
+  const ckf = join(dir, 'cookies.json');
+  if (!existsSync(ckf)) return { ok: false, error: '这个环境还没有登录（找不到 cookies.json）。步骤：① 点「打开内置浏览器」在里面登录 Utalk；② 回主界面点「已登录，抓取登录态」，顶栏变绿「已登录 · uid …」；③ 再点「跑选中」。每个账号环境要各登录一次。' };
   st.lines = []; st.started = now();
   const p = spawn(process.execPath, [join(HERE, 'autorun.mjs'), ...argv], {
     env: { ...process.env, UTALK_HOME: dir }, cwd: HERE, windowsHide: true,
