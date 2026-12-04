@@ -12,7 +12,7 @@
 
 ## 下载
 
-- **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.5.3/AutoUtalk.Studio.zip) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
+- **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/download/v1.6.0/AutoUtalk.Studio.zip) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
 - **控制台 + 插件（交付物 1）**：clone 仓库 → `utalk\部署\一键部署.bat`
 - 源码：`git clone https://github.com/Tat-akat/AutoUtalk.git`
 > 仅用于自己的账号与自己已选课程的学习辅助。成绩由平台语音评测服务真实打分，不是伪造分数。
