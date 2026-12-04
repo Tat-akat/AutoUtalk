@@ -2,13 +2,16 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
-export const CID = 'course-v1:Unipus+sxcet4speaking+2017_09';
+export const CID = process.env.UTALK_COURSE_ID || 'course-v1:Unipus+sxcet4speaking+2017_09';
+export const CLASS_ID = process.env.UTALK_CLASS_ID || '1059146';
 export const HOST = 'https://ucontent.unipus.cn';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export function loadCookies(file) {
   const path = file || (process.env.UTALK_HOME ? process.env.UTALK_HOME + '/cookies.json' : new URL('./cookies.json', import.meta.url));
-  return JSON.parse(fs.readFileSync(path, 'utf8'));
+  const p = String(path);
+  if (!fs.existsSync(p)) throw new Error('这个环境还没有登录（找不到 ' + p + '）：先在内置浏览器里登录并点「已登录，抓取登录态」');
+  return JSON.parse(fs.readFileSync(p, 'utf8'));
 }
 
 export function cookieHeader(ck, host = 'ucontent.unipus.cn') {
@@ -22,7 +25,7 @@ export function cookieHeader(ck, host = 'ucontent.unipus.cn') {
   return parts.join('; ');
 }
 
-export function makeClient(ck, { log = console.log, referer = `${HOST}/_utalk_default/pc.html?cid=1059146` } = {}) {
+export function makeClient(ck, { log = console.log, referer = `${HOST}/_utalk_default/pc.html?cid=${CLASS_ID}` } = {}) {
   const headers = {
     'User-Agent': UA,
     'Accept': 'application/json, text/plain, */*',

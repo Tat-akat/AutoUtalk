@@ -311,11 +311,16 @@ async function doLogin(){
   if(d.busy)$('loginInfo').textContent='已打开浏览器，请登录后自动完成…';
 }
 async function run(o){
+  if(o.groups!==undefined&&!o.groups)return alert('先选一个任务');
   const body={env:curEnv(),force:$('force').checked,...o};
-  if(o.groups&&!o.groups)return alert('先选一个任务');
   $('log').textContent='';since=0;
   const d=await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!d.ok)alert(d.error||'启动失败');
+  if(!d.ok){
+    $('log').textContent='[启动失败] '+(d.error||'未知原因')+'\n';
+    alert(d.error||'启动失败');
+  }else{
+    $('log').textContent='已启动，正在等第一行日志…\n';
+  }
 }
 async function stop(){await api('/api/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})})}
 async function newEnv(){
