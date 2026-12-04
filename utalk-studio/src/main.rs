@@ -13,6 +13,54 @@ use tiny_http::{Header, Method, Response, Server};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "Tat-akat/AutoUtalk";
 
+// 更新进度：/api/update/apply 立刻返回，后台线程推进度，前端轮询 /api/update/status
+#[derive(Clone, Default)]
+struct UpdState {
+    busy: bool,
+    stage: String,
+    pct: f64,
+    got: u64,
+    total: u64,
+    error: String,
+    tag: String,
+}
+static UPD: Mutex<Option<UpdState>> = Mutex::new(None);
+
+fn upd_get() -> UpdState {
+    UPD.lock().ok().and_then(|m| m.clone()).unwrap_or_default()
+}
+fn upd_set(f: impl FnOnce(&mut UpdState)) {
+    if let Ok(mut g) = UPD.lock() {
+        let mut st = g.clone().unwrap_or_default();
+        f(&mut st);
+        *g = Some(st);
+    }
+}
+fn mb(n: u64) -> f64 { n as f64 / 1_048_576.0 }
+
+fn head_size(url: &str) -> u64 {
+    let out = std::process::Command::new("curl.exe")
+        .args(["-sSIL", "--max-time", "25", url]).output();
+    let mut total = 0u64;
+    if let Ok(o) = out {
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            let l = line.to_ascii_lowercase();
+            if let Some(v) = l.strip_prefix("content-length:") {
+                if let Ok(n) = v.trim().parse::<u64>() { total = n; }
+            }
+        }
+    }
+    total
+}
+
+fn find_app_root(dir: &std::path::Path) -> Option<PathBuf> {
+    if dir.join("utalk-studio.exe").exists() { return Some(dir.to_path_buf()); }
+    std::fs::read_dir(dir).ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.join("utalk-studio.exe").exists())
+}
+
 fn ver_gt(a: &str, b: &str) -> bool {
     let pa: Vec<i64> = a.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
     let pb: Vec<i64> = b.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
@@ -378,32 +426,118 @@ fn main() {
                 let url = s(&v, "url");
                 let tag = { let t = s(&v, "tag"); if t.is_empty() { "latest".to_string() } else { t } };
                 if !url.starts_with("https://") { err_resp(req, 400, "缺少下载地址"); continue; }
+                if upd_get().busy { json_resp(req, json!({ "ok": true, "busy": true, "msg": "已经在更新中" })); continue; }
                 let upd = base.join("updates");
                 let _ = std::fs::create_dir_all(&upd);
-                let zip = upd.join(format!("{tag}.zip"));
-                let dir = upd.join(&tag);
-                let _ = std::fs::remove_dir_all(&dir);
-                let dl = std::process::Command::new("curl.exe")
-                    .args(["-sSL", "--max-time", "300", "-o", &zip.to_string_lossy(), &url]).output();
-                if !dl.map(|o| o.status.success()).unwrap_or(false) {
-                    err_resp(req, 502, "下载失败（网络或被拦截）");
-                    continue;
-                }
-                let ex = std::process::Command::new("tar.exe")
-                    .args(["-xf", &zip.to_string_lossy(), "-C", &upd.to_string_lossy()]).output();
-                if ex.is_err() { err_resp(req, 500, "解压失败"); continue; }
-                // 压缩包里是一层目录（dist 的内容），挑出真正的根
-                let root_dir = if dir.join("utalk-studio.exe").exists() { dir.clone() }
-                    else { std::fs::read_dir(&dir).ok().and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.join("utalk-studio.exe").exists())).unwrap_or(dir.clone()) };
-                let bat = upd.join("apply.bat");
-                let script = format!(
-                    "@echo off\r\nchcp 65001 >nul\r\ntimeout /t 2 /nobreak >nul\r\ntaskkill /IM utalk-studio.exe /F >nul 2>&1\r\ntimeout /t 1 /nobreak >nul\r\nxcopy /E /I /Y \"{src}\\*\" \"{dst}\\\" >nul\r\nstart \"\" \"{dst}\\utalk-studio.exe\" --port {port}\r\ndel \"%~f0\"\r\n",
-                    src = root_dir.display(), dst = base.display(), port = port);
-                let _ = std::fs::write(&bat, script);
-                let _ = std::process::Command::new("cmd").args(["/C", "start", "", "/MIN", &bat.to_string_lossy()]).spawn();
-                json_resp(req, json!({ "ok": true, "msg": "已下载并解压，应用即将自动重启完成更新", "dir": root_dir.to_string_lossy() }));
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                std::process::exit(0);
+                let base2 = base.clone();
+                let port2 = port;
+                let tag2 = tag.clone();
+                upd_set(|s| { *s = UpdState { busy: true, stage: "正在连接 GitHub…".into(), tag: tag2.clone(), ..Default::default() }; });
+                std::thread::spawn(move || {
+                    // 1) 下载（边下边报进度）
+                    let total = head_size(&url);
+                    let zip = upd.join(format!("{}.zip", tag2));
+                    let _ = std::fs::remove_file(&zip);
+                    upd_set(|s| { s.total = total; s.stage = "正在下载…".into(); });
+                    let child = std::process::Command::new("curl.exe")
+                        .args(["-sSL", "--retry", "3", "--retry-delay", "2", "--max-time", "1800",
+                            "-H", "User-Agent: AutoUtalk", "-o", &zip.to_string_lossy(), &url])
+                        .spawn();
+                    let mut child = match child {
+                        Ok(c) => c,
+                        Err(e) => { upd_set(|s| { s.busy = false; s.error = format!("启动下载失败: {e}"); s.stage = "失败".into(); }); return; }
+                    };
+                    let mut last = 0u64;
+                    loop {
+                        if let Ok(Some(st)) = child.try_wait() {
+                            if !st.success() {
+                                upd_set(|s| { s.busy = false; s.error = "下载失败（网络中断或被墙/代理拦截）".into(); s.stage = "失败".into(); });
+                                return;
+                            }
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(400));
+                        let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+                        if got != last { last = got; }
+                        upd_set(|s| {
+                            s.got = got;
+                            s.pct = if total > 0 { (got as f64 / total as f64 * 100.0).min(100.0) } else { 0.0 };
+                            s.stage = if total > 0 {
+                                format!("正在下载 {:.1} / {:.1} MB（{:.0}%）", mb(got), mb(total), s.pct)
+                            } else {
+                                format!("正在下载 {:.1} MB", mb(got))
+                            };
+                        });
+                    }
+                    let size = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+                    if size < 1_000_000 {
+                        upd_set(|s| { s.busy = false; s.error = format!("下载到的文件只有 {} 字节，不像安装包（检查网络/代理）", size); s.stage = "失败".into(); });
+                        return;
+                    }
+                    // 2) 解压到独立 staging（zip 是 dist 内容，可能无顶层目录）
+                    upd_set(|s| { s.stage = format!("下载完成（{:.1} MB），正在校验…", mb(size)); s.pct = 100.0; });
+                    let stage_dir = upd.join(format!("{}-{}", tag2, std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)));
+                    let _ = std::fs::remove_dir_all(&stage_dir);
+                    let _ = std::fs::create_dir_all(&stage_dir);
+                    upd_set(|s| { s.stage = "正在解压…".into(); });
+                    let ex = std::process::Command::new("tar.exe")
+                        .args(["-xf", &zip.to_string_lossy(), "-C", &stage_dir.to_string_lossy()]).output();
+                    if ex.is_err() {
+                        upd_set(|s| { s.busy = false; s.error = "解压失败（没有 tar.exe？）".into(); s.stage = "失败".into(); });
+                        return;
+                    }
+                    let root = match find_app_root(&stage_dir) {
+                        Some(r) => r,
+                        None => { upd_set(|s| { s.busy = false; s.error = "压缩包里找不到 utalk-studio.exe".into(); s.stage = "失败".into(); }); return; }
+                    };
+                    let new_exe = root.join("utalk-studio.exe");
+                    let exe_ok = std::fs::metadata(&new_exe).map(|m| m.len() > 500_000).unwrap_or(false);
+                    let script_ok = root.join("utalk").join("autorun.mjs").exists() || base2.join("utalk").join("autorun.mjs").exists();
+                    if !exe_ok || !script_ok {
+                        upd_set(|s| { s.busy = false; s.error = "新版本文件不完整（exe 或 utalk 脚本缺失）".into(); s.stage = "失败".into(); });
+                        return;
+                    }
+                    // 3) 写升级脚本：等旧进程退出 → 备份 → 覆盖 → 启动 → 记日志
+                    let bat = upd.join("apply.bat");
+                    let log = upd.join("apply.log");
+                    let script = format!(
+                        "@echo off\r\nchcp 65001 >nul\r\nset LOG=\"{log}\"\r\necho [%date% %time%] apply {tag} start >> %LOG%\r\n:wait\r\ntasklist /FI \"IMAGENAME eq utalk-studio.exe\" | find /I \"utalk-studio.exe\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\necho [%date% %time%] old process exited >> %LOG%\r\nif exist \"{dst}\\utalk-studio.exe\" copy /Y \"{dst}\\utalk-studio.exe\" \"{dst}\\utalk-studio.exe.bak\" >> %LOG% 2>&1\r\nxcopy /E /I /Y \"{src}\\*\" \"{dst}\\\" >> %LOG% 2>&1\r\nif errorlevel 1 (\r\n  echo [%date% %time%] xcopy FAILED >> %LOG%\r\n  start \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\n  exit /b 1\r\n)\r\necho [%date% %time%] xcopy ok >> %LOG%\r\nstart \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\necho [%date% %time%] started new version >> %LOG%\r\ntimeout /t 1 /nobreak >nul\r\ndel \"%~f0\"\r\n",
+                        log = log.display(), tag = tag2, src = root.display(), dst = base2.display(), port = port2);
+                    if std::fs::write(&bat, script).is_err() {
+                        upd_set(|s| { s.busy = false; s.error = "写升级脚本失败（目录可能只读）".into(); s.stage = "失败".into(); });
+                        return;
+                    }
+                    // 记录待确认版本，重启后前端用它确认"真的更新了"
+                    let _ = std::fs::write(upd.join("pending.json"), json!({ "tag": tag2, "version": tag2.trim_start_matches('v'), "from": VERSION }).to_string());
+                    upd_set(|s| { s.stage = "正在重启应用…".into(); s.pct = 100.0; });
+                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "/MIN", &bat.to_string_lossy()]).spawn();
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    std::process::exit(0);
+                });
+                json_resp(req, json!({ "ok": true, "busy": true, "msg": "开始下载更新" }));
+                continue;
+            }
+            (Method::Post, "/api/update/pending/clear") => {
+                let _ = std::fs::remove_file(base.join("updates").join("pending.json"));
+                json_resp(req, json!({ "ok": true }));
+            }
+            (Method::Get, "/api/update/status") => {
+                let st = upd_get();
+                let pend = std::fs::read_to_string(base.join("updates").join("pending.json")).ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+                json_resp(req, json!({
+                    "ok": true,
+                    "version": VERSION,
+                    "busy": st.busy,
+                    "stage": st.stage,
+                    "pct": st.pct,
+                    "got": st.got,
+                    "total": st.total,
+                    "error": st.error,
+                    "tag": st.tag,
+                    "pending": pend,
+                }));
             }
             (Method::Get, "/api/ai") => {
                 let env = query.get("env").cloned().unwrap_or_default();

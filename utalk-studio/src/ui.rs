@@ -46,6 +46,7 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
   <button onclick="run({all:true})">全部未完成</button>
   <button class="ghost" onclick="stop()">停止</button>
   <button class="ghost" onclick="checkUpdate()" id="updBtn">检查更新</button>
+  <span id="verTag" style="color:#5c6a78;font-size:12px"></span>
 </header>
 <div id="aibar">
   <span class="tag">内置浏览器</span>
@@ -105,7 +106,7 @@ async function boot(){
   const saved=localStorage.getItem('env')||envs[0].id;
   $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?' (过期)':''}</option>`).join('');
   $('env').onchange=()=>{localStorage.setItem('env',$('env').value);refresh(true);aiLoad();courseLoad()};
-  refresh(true);aiLoad();courseLoad();loginPoll();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
+  refresh(true);aiLoad();courseLoad();loginPoll();bootUpdate();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
 }
 async function courseLoad(){
   if(!curEnv())return;
@@ -174,21 +175,76 @@ async function setCourse(){
   if(r.ok){$('courseUrl').value='';$('courseState').textContent='已切换 · '+r.units+' 个单元';await courseLoad();refresh(true)}
   else{$('courseState').textContent=r.error||'切换失败'}
 }
+async function bootUpdate(){
+  try{
+    const st=await api('/api/update/status');
+    if(st.version)$('verTag').textContent='v'+st.version;
+    if(st.busy){updBox('正在更新到 '+(st.tag||'新版本'),st.stage||'…',false);updPoll(st.tag);return}
+    if(st.pending&&st.pending.version&&st.version&&st.pending.version===st.version){
+      $('verTag').textContent='v'+st.version+' · 刚更新';
+      updBox('已更新到 v'+st.version,'旧进程已退出，新版本已经起来（v'+st.pending.from+' → v'+st.version+'）。',false);
+      document.getElementById('updBar').style.width='100%';
+      await api('/api/update/pending/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      setTimeout(()=>{const b=document.getElementById('updBox');if(b)b.remove()},6000);
+    }else if(st.pending&&st.pending.version&&st.version&&st.pending.version!==st.version){
+      updBox('更新没有生效','当前还在 v'+st.version+'，本来要更新到 v'+st.pending.version+'。请手动解压覆盖，或把 updates\\apply.log 发我。',true);
+    }
+  }catch(e){}
+}
 async function checkUpdate(){
   $('updBtn').textContent='检查中…';
   try{
     const r=await api('/api/update/check');
     $('updBtn').textContent='检查更新';
-    if(!r.ok){alert(r.error||'检查失败');return}
-    if(!r.newer){alert('已是最新版本 v'+r.current);return}
+    if(!r.ok){updBox('检查更新失败',r.error||'网络不通（企业代理可能拦了 GitHub）',true);return}
+    if(!r.newer){updBox('已是最新版本','当前 v'+r.current+'，GitHub 上没有更新的发布。',false);return}
     const sz=r.size?(' · '+(r.size/1048576).toFixed(1)+' MB'):'';
-    if(confirm('发现新版本 v'+r.latest+'（当前 v'+r.current+'）'+sz+'\n\n'+(r.notes||'').slice(0,400)+'\n\n现在下载并更新？应用会自动重启。')){
-      $('updBtn').textContent='更新中…';
+    if(confirm('发现新版本 v'+r.latest+'（当前 v'+r.current+'）'+sz+'\n\n'+(r.notes||'').slice(0,400)+'\n\n现在下载并更新？下载完成后应用会自动重启。')){
       const a=await api('/api/update/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:r.url,tag:r.tag})});
-      if(!a.ok){$('updBtn').textContent='检查更新';alert(a.error||'更新失败')}
-      else{$('state').textContent='正在重启…';document.body.innerHTML='<div style="padding:40px;font-size:16px">更新完成，应用正在重启…</div>'}
+      if(!a.ok){updBox('更新没能开始',a.error||'服务端拒绝',true);return}
+      updBox('正在更新到 v'+r.latest,'准备下载…',false);
+      updPoll(r.tag);
     }
-  }catch(e){$('updBtn').textContent='检查更新'}
+  }catch(e){$('updBtn').textContent='检查更新';updBox('检查更新失败','连不上本地服务：'+e,true)}
+}
+let updTimer=null, updTarget='';
+function updBox(title,text,err){
+  let b=document.getElementById('updBox');
+  if(!b){
+    b=document.createElement('div');b.id='updBox';
+    b.style.cssText='position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:99;width:460px;max-width:92vw;background:#151b22;border:1px solid #2a3440;border-radius:10px;padding:18px 20px;box-shadow:0 18px 48px rgba(0,0,0,.55);font-size:14px';
+    b.innerHTML='<div id="updTitle" style="font-weight:600;margin-bottom:8px"></div><div id="updText" style="color:#9aa7b4;line-height:1.6;word-break:break-all"></div><div style="height:10px;background:#0d1218;border-radius:6px;margin:12px 0 6px"><div id="updBar" style="height:10px;width:0;background:#2f81f7;border-radius:6px;transition:width .3s"></div></div><div style="display:flex;justify-content:space-between;align-items:center"><span id="updPct" style="color:#5c6a78;font-size:12px"></span><button class="ghost" onclick="document.getElementById(\'updBox\').remove()">关闭</button></div>';
+    document.body.appendChild(b);
+  }
+  document.getElementById('updTitle').textContent=title;
+  document.getElementById('updTitle').style.color=err?'#e08b7a':'#c6d2de';
+  document.getElementById('updText').textContent=text||'';
+  if(err){document.getElementById('updBar').style.width='0';document.getElementById('updPct').textContent='';}
+}
+function updPoll(tag){
+  updTarget=tag; if(updTimer)clearInterval(updTimer);
+  let lastSee=Date.now(), down=false;
+  updTimer=setInterval(async()=>{
+    try{
+      const st=await api('/api/update/status');
+      down=false; lastSee=Date.now();
+      updBox('正在更新到 '+(st.tag||updTarget||'新版本'), st.stage||'…', !!st.error);
+      const pct=st.total>0?st.pct:(st.busy?0:100);
+      document.getElementById('updBar').style.width=Math.max(0,Math.min(100,pct))+'%';
+      document.getElementById('updPct').textContent=st.total>0?pct.toFixed(0)+'%':'';
+      if(st.error){clearInterval(updTimer);updTimer=null;alert('更新失败：'+st.error);return}
+      if(st.pending && st.pending.version && st.version && st.pending.version===st.version){
+        clearInterval(updTimer);updTimer=null;
+        updBox('已更新到 v'+st.version,'新版本已启动，正在刷新页面…',false);
+        document.getElementById('updBar').style.width='100%';
+        await api('/api/update/pending/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        setTimeout(()=>location.reload(),900);
+      }
+    }catch(e){
+      if(!down){down=true;updBox('应用正在重启…','旧进程已退出，等待新版本起来（最多 30 秒）…',false)}
+      if(Date.now()-lastSee>45000){clearInterval(updTimer);updTimer=null;updBox('没等到应用重启','升级脚本可能没跑起来。手动启动 utalk-studio.exe 即可；详情见 updates\\apply.log',true)}
+    }
+  },500);
 }
 async function aiLoad(){
   if(!curEnv())return;
