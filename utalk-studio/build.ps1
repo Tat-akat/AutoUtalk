@@ -67,9 +67,9 @@ Copy-Item $exe (Join-Path $Out "utalk-studio.exe") -Force
 $dstUtalk = Join-Path $Out "utalk"
 New-Item -ItemType Directory -Force -Path $dstUtalk | Out-Null
 $keep = @(
-  "autorun.mjs", "tts_eval.mjs", "sapi_tts.mjs", "clio_eval.mjs", "utalk_api.mjs", "login.mjs", "studio.mjs",
+  "autorun.mjs", "tts_eval.mjs", "tts_provider.mjs", "sapi_tts.mjs", "clio_eval.mjs", "utalk_api.mjs", "login.mjs", "studio.mjs",
   "mimo_key.mjs", "verify.mjs", "catalog.json", "mcq_answers.json", "server.mjs", "ai.mjs", "ai.example.json",
-  "test_extension.mjs"
+  "tts.example.json", "test_extension.mjs"
 )
 foreach ($f in $keep) {
   $src = Join-Path $Root "utalk\$f"
