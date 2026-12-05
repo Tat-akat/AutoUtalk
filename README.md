@@ -37,7 +37,7 @@
 - **纯内容课时**：学习目标 / 视频直接标记 `pass=1, pass2=1`（不播放视频）
 - **离线语音合成**：默认 Windows 内置 SAPI（Zira / Huihui），零 API 费用；`--tts mimo` 可换云端音色
 - **AI 兜底**：只有"要现场编答案"的题才调模型（OpenAI 兼容接口），朗读题永不调
-- **真实评测**：音频按 16 kHz/16-bit 单声道 PCM 推流到 clio 语音服务，拿回 fluency / accuracy / completeness
+- **真实评测**：音频按 16 kHz/16-bit 单声道 PCM 推给平台的语音评测服务，拿回流畅度 / 准确度 / 完整度
 - **低分重试**：低于阈值自动放慢语速重合成重评，取最高分
 - **断点续跑**：每题落盘 `results/<gid>.json`，断网不丢分；已通过组自动跳过
 - **多账号隔离**：`UTALK_HOME` 指向不同目录 = 完全独立（cookie / 答案表 / 缓存 / 历史）
@@ -48,6 +48,13 @@
 ---
 
 ## 更新日志
+
+### v1.10.2
+
+- README 脱敏：公开文档不再写平台接口细节（端点、请求头、内容解密方式、评测通道与帧格式、课程与班级标识），改成「接口细节放在技能包 `SKILL.md`」
+- 「工作原理」从流程图 + 技术要点改成五步白话说明
+- 历史更新日志里的域名、cookie 名、调试通道等细节也改成中性描述
+- 只改文档，代码与功能没有任何变化
 
 ### v1.10.1
 
@@ -93,16 +100,15 @@
 
 ### v1.7.6
 
-- 修「cookie 已保存，但没能换到 open_id」：同名 cookie 以前按名字覆盖，`utalk.unipus.cn` 的 `csrftoken` 会把 `ucontent.unipus.cn` 那份盖掉，导致 `/auth/api/user` 被拒；
-  现在按域权威度取值（`sessionid/csrftoken/ucontent` 优先 ucontent 域，`jwt/SSO*` 优先 `.unipus.cn`）
-- 等 `jwt` 或（`sessionid` + `csrftoken`）都到齐再收工（不再看到 `UTalkSession` 就以为登好了）
-- 认证请求补 `Referer` / `Origin` / `X-Requested-With`，回收响应里的 `set-cookie` 后重试 4 次
-- 抓取失败时在环境目录写 `login-debug.json`（有哪些 cookie、状态码、响应片段），提示也改成具体缺哪一块
+- 修「登录态已保存，但换不到用户标识」：同名 cookie 以前按名字覆盖，跨域的那份会把主站那份盖掉；现在按域权威度取值
+- 等关键 cookie 到齐再收工（不再看到一个会话 cookie 就以为登好了）
+- 认证请求补齐常规请求头，回收响应里的 cookie 后重试 4 次
+- 抓取失败时在环境目录写一份调试记录（只含 cookie 名与状态码），提示也改成具体缺哪一块
 
 ### v1.7.5
 
 - 未登录不再抛 `ENOENT ... cookies.json`：runner / 控制台 / Studio 三层前置检查，直接给出「①打开内置浏览器 ②登录 ③抓取登录态」三步指引并退出
-- `cookies.json` 存在但缺 `csrftoken` 时单独提示「不完整，重新登录后点抓取」
+- `cookies.json` 存在但不完整时单独提示「登录态没抓全，重新登录后点抓取」
 - 启动失败原因写进日志面板（不再只弹一次 alert）
 
 ### v1.7.4
@@ -130,7 +136,7 @@
 ### v1.7.0
 
 - **内置浏览器**：Studio 里点「打开内置浏览器」→ 开一个无地址栏的 app 模式 Edge 窗口（每个账号独立 profile），
-  在里面登录、选课、选课时都行；应用通过该窗口的 CDP 读出当前 URL，**自动识别课程与课时**并切换任务树
+  在里面登录、选课、选课时都行；应用会读出这个窗口当前的地址，**自动识别课程与课时**并切换任务树
 - **抓取登录态**：在里面登录完点一下「已登录，抓取登录态」，直接把这个窗口的 cookie 写进 `envs\<env>\cookies.json`
   （不用再单独弹登录窗、也不用手动复制 cookie）
 - 状态卡继续显示：当前组 / 当前题目 / 阶段（合成中/评测中/提交中）/ 最近得分 / 进度 + 实时日志
@@ -140,7 +146,7 @@
 
 ### v1.6.0
 
-- 修好「点登录弹出浏览器、登录完一直卡在等待登录」：改用浏览器级 CDP（`Target.createTarget` + `attachToTarget` + `Storage.getCookies`），页面级 WS 在 Edge 158 上不回包；浏览器被关掉/崩溃会立刻报错，不再空转
+- 修好「点登录弹出浏览器、登录完一直卡在等待登录」：改用浏览器级调试通道（页面级通道在新版 Edge 上不回包）；浏览器被关掉 / 崩溃会立刻报错，不再空转
 - 左侧任务树支持任意 Utalk 课程（粘贴课时链接切换），课程目录按 `courseId` 缓存
 - 新增「检查更新」：查 GitHub Releases → 一键下载替换重启
 - 课程目录拉取失败时给明确原因（登录过期 / 课程 ID 不对）
@@ -235,30 +241,15 @@ $env:AUTOUTALK_AI_KEY   = 'sk-...'
 
 ## 工作原理
 
-```mermaid
-flowchart LR
-  A[登录 cookie] --> B[catalog 课时组]
-  B --> C{tab_type}
-  C -- task --> D[group + summary + 加密 content]
-  D --> E[规划每题：文本 / 类型 / 角色]
-  E --> F[AI 兜底<br/>仅陈述与互动]
-  F --> G[SAPI 或 MiMo 合成]
-  G --> H[ffmpeg → 16k PCM]
-  H --> I[wss speech proxy 推流打分]
-  I --> J[POST v3/submit]
-  J --> K[4 次 user_module 保存]
-  K --> L[progress/v2 state=1 校验]
-  C -- text/video --> M[POST 学习状态 → pass=1]
-  L --> N[历史 jsonl + 表格]
-```
+五步，全程串行，每一步都有日志：
 
-关键技术点：
+1. **拿登录态** —— 你在内置浏览器里登录一次，程序把会话存进当前账号目录（约 7 天有效，过期重登即可）。
+2. **读课时表** —— 拉取这门课的课时清单，分成「要答题的」和「只需标记已学的」两类。
+3. **准备答案** —— 朗读题直接用原文；陈述与互动题用题干 / 范文 / 台词，配了 AI 才让模型自己写。
+4. **合成并评测** —— 把答案念出来，音频统一转成 16 kHz 单声道，交给平台的语音评测服务打分。分数是平台真实打出来的，不是伪造的。
+5. **提交与记录** —— 把答案和分数提交给平台，确认通过后写进历史表，随时可以复核。
 
-- **课程 id 必须原样拼进 URL**（`course-v1:Unipus+sxcet4speaking+2017_09` 里的 `:` `+` 不能转义），否则服务端回 `code:2`
-- 成绩内容 AES 加密：`unipus.<hex>` → hex 解码 → AES-128-ECB，key = `"1a2b3c4d" + k`，零填充
-- 鉴权头：`X-CSRFTOKEN`（cookie） + `X-ANNOTATOR-AUTH-TOKEN`（本地 HS256 自签 JWT） + `uni-client-ver: 12040`
-- 语音协议：WebSocket `wss://speech.unipus.cn/speech/proxy/wss`，两帧文本握手 + 20 ms/640 B 的 PCM16 原始帧 + `{"stop":true}`
-- 评测引擎按 `/course/api/v3/clio/rate` 概率选择，rate=100 时固定走 clio
+学习目标、视频这类纯内容课时不合成语音，直接标记已学。接口细节与踩坑记录放在技能包的 `SKILL.md` 里，这里不展开。
 
 ---
 
@@ -270,9 +261,9 @@ utalk/                     # 内核（Node，零第三方依赖）
   ai.mjs                   # 只会"写字"的题：个人陈述 / 双人互动
   tts_eval.mjs             # TTS → 16k PCM → 评测，含缓存与低分重试
   sapi_tts.mjs             # Windows SAPI 合成（离线）
-  clio_eval.mjs            # 语音评测 WebSocket 客户端
-  utalk_api.mjs            # HTTP 客户端、加密内容解密
-  login.mjs                # CDP 抓 cookie（Edge/Chrome）
+  clio_eval.mjs            # 语音评测客户端
+  utalk_api.mjs            # HTTP 客户端（含内容解密）
+  login.mjs                # 抓登录态（Edge / Chrome）
   server.mjs               # 控制台（HTTP + SSE）
   studio.mjs               # 控制台的 Node 便携版（多环境 UI）
   verify.mjs               # 全课程核对
@@ -298,7 +289,7 @@ skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + scr
 - 装法二（zip）：把该目录打包后用 `skill_manager_import("…\utalk-speaking-autorun.zip")`
 - 装法三（脚本直接用）：`node scripts/autorun.mjs --all`
 
-技能里的 `scripts/` 与 `utalk/` 是同一份代码；`SKILL.md` 里额外写了协议要点（`v3/submit` 的 body、clio WebSocket 帧格式、`scoreConsistency` 校验、AES 解密）与踩坑，方便 agent 自己排错。
+技能里的 `scripts/` 与 `utalk/` 是同一份代码；`SKILL.md` 里额外写了接口要点与踩坑记录，方便 agent 自己排错。
 
 ---
 
@@ -342,7 +333,7 @@ cd utalk-studio
 
 Utalk自动化工具 · Utalk自动刷课 · Utalk脚本 · 优学院自动化 · 优学院刷课工具 · unipus 自动化 · 视听实训平台自动完成 · 六级口语开口说 · 雅思口语自动完成 · 口语作业自动完成 · 英语口语评测自动化 · Windows SAPI 语音合成 · TTS 代答口语 · MiMo TTS · Qwen/OpenAI 兼容大模型生成答案 · Rust 桌面工具 · 单文件 exe · 多账号多环境隔离 · 浏览器插件悬浮面板 · GitHub Release 自动更新
 
-> English: Utalk automation tool, Unipus automation, auto-complete speaking tasks, TTS-powered speaking assessment, CET-4 spoken English practice automation, Rust desktop app, Edge CDP cookie harvesting, Windows SAPI TTS.
+> English: Utalk automation tool, Unipus automation, auto-complete speaking tasks, TTS-powered speaking assessment, spoken English course automation, Rust desktop app, Windows SAPI TTS.
 
 ## License
 
