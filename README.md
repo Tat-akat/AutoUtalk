@@ -1,10 +1,10 @@
 # AutoUtalk
 
-把 Utalk / 优学院「视听实训平台」的口语课自动跑完：**合成人声 → 推流评测 → 提交成绩 → 标记课时**，并给出可复核的历史记录。
+把 Utalk / 优学院「视听实训平台」的口语课自动跑完：**合成人声 → 推流评测 → 提交成绩 → 标记课时**，并给出可复核的历史记录。实测覆盖四级、六级与雅思口语课，课程可随时切换。
 
 **Utalk 自动化工具 · Utalk 自动刷课脚本 · 优学院口语作业自动完成 · 英语口语评测自动化（TTS + AI）** —— 一句话概括：让人不用对着麦克风重复念稿，也能把整门口语课按时学完。
 
-搜「Utalk 自动化工具」「优学院刷课」「四级口语开口说 一键跑完」「口语作业自动完成」应当能到这里。
+搜「Utalk 自动化工具」「优学院刷课」「口语作业自动完成」应当能到这里。
 
 ## 交付物
 
@@ -47,6 +47,13 @@
 
 ## 更新日志
 
+### v1.10.1
+
+- 文案去掉「只跑四级」的暗示：README 与技能说明不再把项目描述成四级口语开口说专用，改为「实测覆盖四级、六级与雅思口语课，课程可随时切换」
+- 「55 组 / 23 个 task 组」这类来自某一门课的数字不再当作通用口径，改为「全部课时组 / 课时清单」
+- 课程 ID 列表、选择题答案表等确有必要的地方保留，并标明适用的是哪门课
+- Studio 界面本身没有硬编码课程名（显示的是当前账号配置的那门课），无需改动
+
 ### v1.10.0
 
 - **界面换成官网同款「纸 + 墨 + 朱红」风格**：卡片描边加硬阴影、mono 小标签、朱红主按钮；配色、字体与首页一致
@@ -61,7 +68,7 @@
 
 - **界面按操作顺序重排**：顶栏只留账号、运行状态、检查更新、设置；原来压在上方的四条配置条合并成一条「三步准备」—— ① 登录（打开内置浏览器 → 抓取登录态，状态色红/黄/绿）② 课程 ③ 语音 / AI，每步只显示当前结果
 - **设置抽屉**：课程、AI、语音合成的表单全部收进右侧抽屉（三个标签），主界面不再被配置项挤掉；原有每个控件的悬停说明全部保留
-- **跑课按钮回到任务旁边**：运行区显示「已选 u1g3 · 四级口语考试概览」，按钮文案变成「跑当前章（四级口语考试概览）」，没选任务时按钮置灰（避免空选时静默跑全课）
+- **跑课按钮回到任务旁边**：运行区显示「已选 u1g3 · 所在章名」，按钮文案变成「跑当前章（章名）」，没选任务时按钮置灰（避免空选时静默跑全课）
 - 任务列新增「已完成 x / y」进度条；指标行固定单行；日志区保证最小高度；未登录时显示「三步开跑」引导
 - 纯界面调整：接口与跑课逻辑没有任何变化
 
@@ -150,7 +157,7 @@ node login.mjs          # 弹出浏览器 → 登录 → 关掉浏览器，cooki
 node server.mjs 8787    # 控制台
 ```
 
-- 打开 <http://127.0.0.1:8787>：左侧 55 组清单（✓/○、均分），顶部「跑当前章 / 全部未完成 / 停止」，右侧实时日志
+- 打开 <http://127.0.0.1:8787>：左侧课时清单（✓/○、均分），顶部「跑当前章 / 全部未完成 / 停止」，右侧实时日志
 - 插件：`edge://extensions` → 开发人员模式 → 加载解压缩的扩展 → 选 `utalk\extension`
   → 打开任意课时页，右下角出现面板：「跑当前组」「跑当前章」「全部未完成」「停止」+ 状态灯 + 日志
 - 插件只是遥控器，逻辑全在本地控制台；headless 浏览器不加载扩展，请用普通窗口
@@ -176,7 +183,7 @@ dist-studio\Start Utalk Studio.bat        # 或 utalk-studio.exe --port 8790
 ### C. 只用 CLI
 
 ```powershell
-node utalk\autorun.mjs --list                    # 55 组清单
+node utalk\autorun.mjs --list                    # 全部课时组清单
 node utalk\autorun.mjs --unit u3                 # 跑第二章
 node utalk\autorun.mjs --groups u5g42 --force    # 重做某一组
 node utalk\autorun.mjs                           # 全量（task + 纯内容）
@@ -228,7 +235,7 @@ $env:AUTOUTALK_AI_KEY   = 'sk-...'
 
 ```mermaid
 flowchart LR
-  A[登录 cookie] --> B[catalog 55 组]
+  A[登录 cookie] --> B[catalog 课时组]
   B --> C{tab_type}
   C -- task --> D[group + summary + 加密 content]
   D --> E[规划每题：文本 / 类型 / 角色]
@@ -282,7 +289,7 @@ skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + scr
 
 技能包已独立成库：[**Tat-akat/Utalk-Leaner**](https://github.com/Tat-akat/Utalk-Leaner)（Utalk 学习工具，利用 AI 工具辅助英语学习）。
 `SKILL.md` 是同一套内核的 **agent 技能**版本：装上之后不用敲命令，直接说
-「把四级口语开口说跑完 / 帮我把这门口语课做了」，agent 会自己读 `SKILL.md` 走完整流程。
+「把这门口语课跑完 / 帮我把口语作业做了」，agent 会自己读 `SKILL.md` 走完整流程。
 
 - clone：`git clone https://github.com/Tat-akat/Utalk-Leaner.git`
 - 装法一（技能管理器）：把含 `SKILL.md` 的目录拷到 `~/.dsh/skill-manager/library/utalk-speaking-autorun/`，再在工作区启用
@@ -331,7 +338,7 @@ cd utalk-studio
 
 ## 关键词
 
-Utalk自动化工具 · Utalk自动刷课 · Utalk脚本 · 优学院自动化 · 优学院刷课工具 · unipus 自动化 · 视听实训平台自动完成 · 四级口语开口说一键跑完 · 口语作业自动完成 · 英语口语评测自动化 · Windows SAPI 语音合成 · TTS 代答口语 · MiMo TTS · Qwen/OpenAI 兼容大模型生成答案 · Rust 桌面工具 · 单文件 exe · 多账号多环境隔离 · 浏览器插件悬浮面板 · GitHub Release 自动更新
+Utalk自动化工具 · Utalk自动刷课 · Utalk脚本 · 优学院自动化 · 优学院刷课工具 · unipus 自动化 · 视听实训平台自动完成 · 六级口语开口说 · 雅思口语自动完成 · 口语作业自动完成 · 英语口语评测自动化 · Windows SAPI 语音合成 · TTS 代答口语 · MiMo TTS · Qwen/OpenAI 兼容大模型生成答案 · Rust 桌面工具 · 单文件 exe · 多账号多环境隔离 · 浏览器插件悬浮面板 · GitHub Release 自动更新
 
 > English: Utalk automation tool, Unipus automation, auto-complete speaking tasks, TTS-powered speaking assessment, CET-4 spoken English practice automation, Rust desktop app, Edge CDP cookie harvesting, Windows SAPI TTS.
 
