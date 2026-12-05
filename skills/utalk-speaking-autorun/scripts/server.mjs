@@ -65,6 +65,8 @@ function push(line) {
 
 function startRun(args, target, extraEnv) {
   if (run.child) throw new Error('already running');
+  const home = (extraEnv && extraEnv.UTALK_HOME) || HERE;
+  if (!existsSync(join(home, 'cookies.json'))) throw new Error('还没登录：先在内置浏览器/浏览器里登录 Utalk，点「已登录，抓取登录态」，再跑');
   run.target = target; run.lines = []; run.started = Date.now();
   const child = spawn(nodeBin, [join(HERE, 'autorun.mjs'), ...args], { cwd: resolve(HERE, '..'), windowsHide: true, env: { ...process.env, ...(extraEnv || {}) } });
   run.child = child;
