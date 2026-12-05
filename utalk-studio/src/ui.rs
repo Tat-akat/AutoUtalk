@@ -1,174 +1,238 @@
-// 单页 UI，无框架。分区固定为：顶部（账号 / 运行状态 / 更新）→ 准备三步（登录 / 课程 / 语音·AI）→ 左任务、右运行。
-// 设置（课程 / AI / 语音合成）收进右侧抽屉，默认不占主界面。接口与行为与旧版一致。
+// 单页 UI，无框架。视觉跟官网同款「纸 + 墨 + 朱红」；流程按「还差几步 → 一个按钮」组织。
+// 分区：顶栏（账号 / 运行状态 / 更新 / 设置）→ 向导卡（未就绪时一步步给按钮，就绪后收成一行）
+//       → 左任务卡、右运行卡。课程 / AI / 语音合成的表单在右侧设置抽屉里。
+// 接口与行为与旧版一致。
 pub const PAGE: &str = r##"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>Utalk Studio</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#0f1216;--panel:#131920;--panel2:#151d26;--line:#222a33;--line2:#1a222b;--txt:#d8dee6;--dim:#8b98a8;--mute:#5c6a78;--acc:#1f6feb;--ok:#3fb950;--warn:#d29922;--bad:#e08b7a}
-*{box-sizing:border-box}
+:root{
+  --paper:#f4f1ea;--card:#fbf9f4;--paper-2:#ebe6db;--paper-3:#ded7c8;
+  --ink:#17130f;--ink-2:#3a342c;--muted:#57504a;--dim:#6b645a;
+  --red:#d8381f;--red-ink:#b02a15;--mark:#f7dc5a;--ok:#1f6b46;
+  --gold:#f0b429;--gold-ink:#a97a09;
+  --line:rgba(23,19,15,.15);--line-2:rgba(23,19,15,.34);
+  --sans:"Inter","Helvetica Neue",Arial,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --serif:Georgia,"Times New Roman","Songti SC",serif;
+  --mono:ui-monospace,"JetBrains Mono","Cascadia Mono",Consolas,"Liberation Mono","Courier New",monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;font:13px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--txt);display:flex;flex-direction:column;overflow:hidden}
-select,input,button{font:inherit;color:var(--txt);background:#1a222c;border:1px solid #2c3742;border-radius:6px;padding:5px 9px;outline:none}
-button{cursor:pointer}
-button:hover:not(:disabled){background:#22303d}
-button:disabled{opacity:.4;cursor:not-allowed}
-button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
-button.primary:hover:not(:disabled){background:#2a7cf5}
-button.ghost{background:transparent}
-button.danger{color:#f0a79a;border-color:#4a2f2b;background:transparent}
-button.danger:hover:not(:disabled){background:#2b1d1c}
-input:focus,select:focus,button:focus-visible{border-color:#3d5a80}
-header{display:flex;gap:12px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
-.brand{display:flex;align-items:baseline;gap:8px}
-.brand b{font-size:14px;letter-spacing:.6px}
-.brand span{color:var(--mute);font-size:12px}
-.hsep{width:1px;height:18px;background:var(--line);flex:none}
-.field{display:flex;align-items:center;gap:7px;min-width:0}
-.field>span.lbl{color:var(--dim);font-size:12px;white-space:nowrap}
-.dot{width:8px;height:8px;border-radius:50%;background:#3d4753;display:inline-block;flex:none}
-.dot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}
-.dot.run{background:var(--warn);box-shadow:0 0 6px var(--warn)}
-#state{font-weight:600;white-space:nowrap}
-#loginInfo{color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#guide{display:none;padding:9px 14px;background:#172030;border-bottom:1px solid #2a3a4d;color:#c6d2de;font-size:12.5px;gap:6px 16px;flex-wrap:wrap;align-items:center;flex:none}
-body.needlogin #guide{display:flex}
-#guide b{color:#fff}
-#guide i{font-style:normal;color:#8fb4ff;font-weight:600;margin-right:4px}
-#prep{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:1px;background:var(--line);border-bottom:1px solid var(--line);flex:none}
-#prep>div{background:var(--panel2);padding:7px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:44px}
-.step .n{width:18px;height:18px;border-radius:50%;background:#263241;color:#9fb0c3;font-size:11px;display:inline-flex;align-items:center;justify-content:center;flex:none}
-.step.ok .n{background:var(--ok);color:#06130a}
-.step.bad .n{background:#6b3730;color:#ffd9d0}
-.step.wait .n{background:var(--warn);color:#1a1203}
-.step>b{font-weight:600;white-space:nowrap;margin-right:2px}
-.st{color:var(--dim);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#shellName{max-width:240px}
-#loginMsg{flex:1;min-width:140px}
-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(320px,400px) 1fr;gap:1px;background:var(--line)}
-section{background:var(--bg);min-height:0;display:flex;flex-direction:column;overflow:auto}
-.colhead{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line2);flex:none}
-.colhead b{font-size:13px}
-.colhead span{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bar{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line2);flex-wrap:wrap;align-items:center;flex:none}
-.bar input#filter{flex:1;min-width:120px}
-.chk{color:var(--dim);font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
-.progline{height:3px;background:#161d25;flex:none}
-#progBar{height:3px;width:0;background:var(--ok);transition:width .3s}
-#list{flex:1;overflow:auto}
-.unit{padding:6px 12px;color:#8b98a8;font-weight:600;border-bottom:1px solid #161d25;position:sticky;top:0;background:#121820;z-index:2}
-.node{padding:4px 12px 4px 16px;color:#9fb0c3;font-size:12px}
-.g{display:flex;justify-content:space-between;gap:8px;padding:4px 12px 4px 24px;cursor:pointer;border-left:2px solid transparent}
-.g:hover{background:#161f28}
-.g.sel{background:#17222e;border-left-color:var(--acc)}
-.g .nm{color:#c6d2de;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.g .sc{font-variant-numeric:tabular-nums;color:#8b98a8;min-width:40px;text-align:right}
-.g.done .nm::before{content:"✓ ";color:var(--ok)}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.6;
+  -webkit-font-smoothing:antialiased;display:flex;flex-direction:column;overflow:hidden;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .09 0 0 0 0 .07 0 0 0 0 .05 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E")}
+button{font:inherit}
+code{font-family:var(--mono);font-size:.92em;background:var(--paper-2);padding:.08em .34em;border-radius:3px}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.k{font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--dim)}
+.brand-t .gd{color:var(--gold-ink)}
+ol,ul{list-style:none;margin:0;padding:0}
+
+/* ---- controls ---- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 18px;border:2px solid var(--ink);
+  border-radius:5px;background:var(--red);color:#fff;font-size:14px;font-weight:700;cursor:pointer;
+  box-shadow:4px 4px 0 var(--ink);transition:transform .14s ease-out,box-shadow .14s ease-out}
+.btn:hover:not(:disabled){transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink)}
+.btn:active:not(:disabled){transform:translate(2px,2px);box-shadow:2px 2px 0 var(--ink)}
+.btn:disabled{opacity:.42;cursor:not-allowed;box-shadow:2px 2px 0 var(--line-2)}
+.btn-sm{padding:7px 13px;font-size:13px;box-shadow:3px 3px 0 var(--ink)}
+.btn-sm:hover:not(:disabled){box-shadow:5px 5px 0 var(--ink)}
+.btn.alt{background:var(--card);color:var(--ink)}
+.btn.stop{background:transparent;color:var(--red-ink)}
+.ghost{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:650;color:var(--ink);background:none;
+  border:0;border-bottom:1.5px solid var(--ink);padding:0 0 1px;cursor:pointer;border-radius:0}
+.ghost:hover{color:var(--red-ink);border-bottom-color:var(--red-ink)}
+input,select{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--ink);border-radius:4px;padding:7px 10px;outline:none}
+input:focus,select:focus{box-shadow:3px 3px 0 var(--mark)}
+.pill{font-family:var(--mono);font-size:11.5px;letter-spacing:.06em;border:1.5px solid var(--ink);border-radius:99px;padding:2px 10px;white-space:nowrap}
+.pill.run{background:var(--mark)}
+.pill.ok{background:var(--ink);color:var(--paper)}
+.pill.bad{background:var(--red);color:#fff}
+
+/* ---- top bar ---- */
+.top{background:rgba(244,241,234,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-bottom:1.5px solid var(--ink);flex:none;z-index:20}
+.top-in{display:flex;align-items:center;gap:16px;height:58px;padding:0 20px}
+.brand{display:flex;align-items:center;gap:10px;flex:none}
+.logo{width:30px;height:30px;flex:0 0 auto}
+.brand-t{font-size:15px;font-weight:800;line-height:1.1;letter-spacing:-.01em;white-space:nowrap}
+.brand-t small{display:block;font-family:var(--mono);font-size:9.5px;font-weight:500;letter-spacing:.14em;color:var(--dim);margin-top:2px}
+.sep{width:1px;height:20px;background:var(--line-2);flex:none}
+.field{display:flex;align-items:center;gap:8px;min-width:0}
+#loginInfo{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+
+/* ---- guide card ---- */
+#flow{margin:18px 20px 0;padding:14px 18px 16px;flex:none}
+.card{background:var(--card);border:2px solid var(--ink);border-radius:6px;box-shadow:6px 6px 0 var(--ink)}
+.flow-top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.flow-top b{font-size:17px;font-weight:800;letter-spacing:-.02em}
+.flow-msg{margin-left:auto;display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);min-width:0}
+.flow-msg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px}
+#sumText{font-size:13px;color:var(--ink-2)}
+.tape{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink);margin-top:12px}
+.tape li{padding:12px 14px;border-left:1px solid var(--line)}
+.tape li:first-child{border-left:0;padding-left:0}
+.tape .n{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--red-ink)}
+.tape b{display:block;font-size:14.5px;font-weight:800;margin:4px 0 2px}
+.tape p{font-size:12.5px;color:var(--muted);margin:0}
+.tape li.done .n{color:var(--ok)}
+.tape li.done b::after{content:" ✓";color:var(--ok)}
+.tape li.now{background:var(--mark)}
+.tape li.todo{opacity:.5}
+.flow-act{display:flex;align-items:center;gap:16px;margin-top:14px;padding-top:14px;border-top:1.5px solid var(--ink);flex-wrap:wrap}
+body.ready #tape,body.ready #flowAct{display:none}
+body.ready #flow{padding:10px 18px}
+body.ready .flow-top b::before{content:"✓ ";color:var(--ok)}
+body:not(.ready) #sumText,body:not(.ready) #flowSet{display:none}
+
+/* ---- main ---- */
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(340px,420px) minmax(0,1fr);gap:20px;padding:18px 20px 22px}
+main>.card{min-height:0;overflow:hidden}
+.cardhead{display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1.5px solid var(--ink);flex:none}
+.cardhead b{font-size:16px;font-weight:800;letter-spacing:-.02em}
+.cardhead .k{margin-left:auto;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{display:flex;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+.bar input{flex:1;min-width:140px}
+.meter{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 16px;
+  border-bottom:1px solid var(--line);font-family:var(--mono);font-size:11.5px;color:var(--muted);flex:none}
+.meter .track{height:8px;background:var(--paper-2);border:1px solid var(--line-2);overflow:hidden}
+.meter .track i{display:block;height:100%;width:0;background:var(--ink);transition:width .6s cubic-bezier(.2,.7,.2,1)}
+.meter b{color:var(--ink);font-weight:700}
+#list{flex:1;overflow:auto;padding-bottom:8px}
+.unit{position:sticky;top:0;z-index:2;background:var(--paper-2);border-bottom:1px solid var(--line-2);padding:5px 16px;
+  font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;color:var(--ink-2)}
+.node{padding:8px 16px 2px;font-size:12.5px;color:var(--muted)}
+.g{display:flex;justify-content:space-between;gap:10px;padding:6px 16px 6px 20px;cursor:pointer;
+  border-top:1px solid var(--line);border-left:3px solid transparent}
+.g:hover{background:var(--paper-2)}
+.g.sel{background:var(--mark);border-left-color:var(--ink)}
+.g .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g .sc{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);min-width:42px;text-align:right}
+.g.done .nm::before{content:"✓ ";color:var(--ok);font-weight:700}
 .g.done .sc{color:var(--ok)}
-.panel{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;padding:10px 12px;border-bottom:1px solid var(--line2);flex:none}
-.kv{min-width:0}
-.kv b{display:block;color:#6f7d8c;font-weight:500;font-size:11px;letter-spacing:.4px}
-.kv span{font-size:15px;font-variant-numeric:tabular-nums}
-.split{flex:1;min-height:0;display:grid;grid-template-rows:minmax(90px,1fr) 200px}
+.empty{padding:18px 16px;color:var(--dim);font-size:13px}
+.acts{display:flex;gap:10px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+.chk{font-size:13px;color:var(--ink-2);display:flex;align-items:center;gap:6px;cursor:pointer;margin-left:auto}
+.chk input{width:16px;height:16px;padding:0;accent-color:var(--red)}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:14px;align-items:center;
+  padding:12px 16px;border-bottom:1px solid var(--line);flex:none}
+.kv b{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;color:var(--dim);font-weight:500}
+.kv span{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+.stamp{border:2px solid var(--red);border-radius:4px;padding:2px 12px;color:var(--red-ink);transform:rotate(-3deg);
+  display:flex;align-items:baseline;gap:8px}
+.stamp b{font-family:var(--serif);font-size:26px;line-height:1.1;font-weight:700}
+.stamp span{font-family:var(--mono);font-size:10px;letter-spacing:.08em}
+.split{flex:1;min-height:0;display:grid;grid-template-rows:minmax(90px,1fr) minmax(120px,190px)}
 .pane{display:flex;flex-direction:column;min-height:0}
-.pane+.pane{border-top:1px solid var(--line2)}
-.panehead{padding:6px 12px;color:#6f7d8c;font-size:11px;letter-spacing:.4px;border-bottom:1px solid var(--line2);background:var(--panel);flex:none}
-#log{flex:1;overflow:auto;font:12px/1.45 Consolas,monospace;white-space:pre-wrap;padding:8px 12px;color:#9fb0c3;margin:0}
+.pane+.pane{border-top:1.5px solid var(--ink)}
+.panehead{padding:7px 16px;border-bottom:1px solid var(--line);background:var(--paper-2);flex:none;
+  font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--dim)}
+#log{flex:1;overflow:auto;margin:0;padding:14px 16px;background:var(--ink);color:#efe9dc;
+  font-family:var(--mono);font-size:12px;line-height:1.7;white-space:pre-wrap}
 .tblwrap{flex:1;overflow:auto}
-table{width:100%;border-collapse:collapse;font-size:12px}
-th,td{padding:4px 12px;border-bottom:1px solid var(--line2);text-align:left}
-th{color:#6f7d8c;font-weight:500;position:sticky;top:0;background:var(--panel)}
-td.n{font-variant-numeric:tabular-nums;text-align:right}
-.empty{padding:16px;color:var(--mute)}
-#mask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 16px;border-bottom:1px solid var(--line);text-align:left}
+th{font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--dim);font-weight:600;position:sticky;top:0;background:var(--card)}
+td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
+
+/* ---- settings drawer ---- */
+#mask{display:none;position:fixed;inset:0;background:rgba(23,19,15,.45);z-index:40}
 #mask.open{display:block}
-#drawer{position:fixed;top:0;right:0;bottom:0;width:540px;max-width:94vw;background:var(--panel);border-left:1px solid var(--line);z-index:41;display:none;flex-direction:column;box-shadow:-16px 0 40px rgba(0,0,0,.5)}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:560px;max-width:94vw;background:var(--card);
+  border-left:2px solid var(--ink);z-index:41;display:none;flex-direction:column}
 #drawer.open{display:flex}
-.dhead{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex:none}
-.tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--line);flex:none}
-.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:8px 12px;color:var(--dim)}
-.tabs button:hover:not(:disabled){background:transparent;color:#fff}
-.tabs button.on{color:#fff;border-bottom-color:var(--acc)}
-.dbody{flex:1;overflow:auto;padding:14px}
-.tab{display:none}
-.row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
-.row>label{width:88px;color:var(--dim);font-size:12px;flex:none}
-.row>input,.row>select{flex:1;min-width:180px}
-.row>button{flex:none}
-.hint{color:var(--mute);font-size:12px;line-height:1.65;margin:10px 0 0;word-break:break-all}
-.hint b{color:var(--dim);font-weight:600}
-.tag{font-size:11px;letter-spacing:.12em;color:#7d8b9a;border:1px solid #2c3742;border-radius:4px;padding:2px 6px}
+.dhead{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1.5px solid var(--ink);flex:none}
+.dhead b{font-size:16px;font-weight:800}
+.tabs{display:flex;gap:6px;padding:12px 18px 0;border-bottom:2px solid var(--ink);flex:none}
+.tab{padding:8px 14px;border:2px solid var(--ink);border-bottom:0;border-radius:6px 6px 0 0;background:transparent;
+  color:var(--ink);font-size:13.5px;font-weight:750;cursor:pointer}
+.tab:hover{background:var(--paper-2)}
+.tab.on{background:var(--ink);color:var(--paper)}
+.dbody{flex:1;overflow:auto;padding:18px}
+.pane2{display:none}
+.row{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.row>label{width:96px;font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;color:var(--dim);flex:none}
+.row>input,.row>select{flex:1;min-width:200px}
+.hint{font-size:13px;color:var(--muted);line-height:1.75;margin:14px 0 0;padding-top:12px;border-top:1px dashed var(--line-2)}
+.hint b{color:var(--ink);font-weight:700}
+.tag{font-family:var(--mono);font-size:11px;border:1px solid var(--line-2);border-radius:99px;padding:2px 9px;color:var(--ink-2);cursor:help}
 </style></head><body>
-<header>
-  <div class="brand"><b>UTALK STUDIO</b><span id="verTag"></span></div>
-  <span class="hsep"></span>
-  <div class="field"><span class="lbl">账号</span><select id="env"></select>
-    <button onclick="newEnv()" title="新增一个账号环境。每个环境的登录态、课程、语音与 AI 配置互相独立。">＋ 新账号</button></div>
-  <span class="hsep"></span>
-  <div class="field"><span class="dot" id="dot"></span><span id="state">空闲</span><span id="loginInfo"></span></div>
+
+<header class="top"><div class="top-in">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+      <rect width="64" height="64" rx="14" fill="#17130f"/>
+      <g fill="#f0b429">
+        <rect x="10" y="28" width="5" height="19" rx="2.5"/><rect x="17" y="16" width="5" height="20" rx="2.5"/>
+        <rect x="24" y="28" width="5" height="19" rx="2.5"/><rect x="10" y="34" width="19" height="4" rx="2"/>
+        <rect x="35" y="16" width="5" height="31" rx="2.5"/><rect x="42" y="32" width="5" height="15" rx="2.5"/>
+        <rect x="49" y="16" width="5" height="31" rx="2.5"/>
+      </g>
+    </svg>
+    <span class="brand-t"><span class="gd">A</span>uto<span class="gd">U</span>talk<small>UTALK 口语课自动化</small></span>
+  </div>
+  <span class="k" id="verTag"></span>
+  <span class="sep"></span>
+  <div class="field">
+    <span class="k" title="当前账号。每个账号的登录态、课程、语音与 AI 配置互相独立。">账号</span>
+    <select id="env" title="切换账号环境。换账号后要重新登录一次，登录态不互通。"></select>
+    <button class="ghost" onclick="newEnv()" title="新增一个账号（例如另一个学号）。">＋ 新账号</button>
+  </div>
+  <span class="sep"></span>
+  <span class="pill" id="state" title="当前是否在跑课。跑课时这里显示「运行中」，可以随时点「停止」。">空闲</span>
+  <span id="loginInfo"></span>
   <span style="flex:1"></span>
-  <button class="ghost" onclick="checkUpdate()" id="updBtn">检查更新</button>
-  <button onclick="openSettings('tts')" title="课程 / AI / 语音合成 都在这里">设置</button>
-</header>
+  <button class="ghost" onclick="checkUpdate()" id="updBtn" title="对比 GitHub 上的最新发布；有新版本就自动下载、替换并重启。">检查更新</button>
+  <button class="btn btn-sm" onclick="openSettings('tts')" title="课程、AI、语音合成的配置都在这里。一般只用改「语音合成」。">设置</button>
+</div></header>
 
-<div id="guide">
-  <b>三步开跑</b>
-  <span><i>①</i>「打开内置浏览器」并在里面登录 Utalk（滑块手动过一次）</span>
-  <span><i>②</i>回这里点「抓取登录态」，第 1 步变绿</span>
-  <span><i>③</i>左侧点任务 → 右侧点「跑选中」</span>
-</div>
-
-<div id="prep">
-  <div class="step" id="stLogin">
-    <span class="n">1</span><b>登录</b>
-    <button onclick="openShell()" title="打开一个独立的内置浏览器窗口（自己的 profile），在里面登录 / 选课">打开内置浏览器</button>
-    <button onclick="harvestShell()" title="在内置浏览器里登录完成后点这个：把 cookie 与登录态存到当前账号环境">抓取登录态</button>
-    <button class="ghost" onclick="doLogin()" title="用系统默认浏览器走一遍登录（旧方式）。内置浏览器抓取更稳，一般用左边两个按钮。">系统浏览器登录</button>
-    <span class="st" id="loginState">未登录</span>
-    <span class="st" id="shellName">—</span>
-    <span class="st" id="loginMsg"></span>
+<section class="card" id="flow">
+  <div class="flow-top">
+    <span class="k" id="flowK">开始之前</span>
+    <b id="flowTitle">正在检查环境…</b>
+    <span id="sumText"></span>
+    <span class="flow-msg"><span id="shellName">内置浏览器未打开</span><span id="loginMsg"></span><span id="courseState"></span></span>
+    <button class="ghost" id="flowSet" onclick="openSettings('tts')" title="改语音合成 / AI / 课程">调整设置</button>
   </div>
-  <div class="step" id="stCourse">
-    <span class="n">2</span><b>课程</b>
-    <span class="st" id="courseName">—</span>
-    <span class="st" id="courseState"></span>
-    <span style="flex:1"></span>
-    <button class="ghost" onclick="openSettings('course')">切换课程</button>
+  <ol class="tape" id="tape">
+    <li id="fs1"><span class="n">STEP 01</span><b>打开内置浏览器</b><p>在弹出的窗口里登录 Utalk。滑块验证码要手动过一次。</p></li>
+    <li id="fs2"><span class="n">STEP 02</span><b>抓取登录态</b><p>登录完回到这里点一下，把 cookie 存进当前账号。</p></li>
+    <li id="fs3"><span class="n">STEP 03</span><b>确认课程</b><p>在内置浏览器里打开任意课时会自动识别，也可以粘贴链接。</p></li>
+    <li id="fs4"><span class="n">STEP 04</span><b>开跑</b><p>点右边「跑完所有未完成」，日志会实时滚动。</p></li>
+  </ol>
+  <div class="flow-act" id="flowAct">
+    <button class="btn" id="flowBtn">打开内置浏览器</button>
+    <button class="ghost" id="flowAlt">用系统浏览器登录</button>
+    <span class="k" id="flowTip"></span>
   </div>
-  <div class="step" id="stVoice">
-    <span class="n">3</span><b>语音 / AI</b>
-    <span class="st" id="cfgVoice">语音：—</span>
-    <span class="st" id="cfgAI">AI：—</span>
-    <span style="flex:1"></span>
-    <button class="ghost" onclick="openSettings('tts')">配置</button>
-  </div>
-</div>
+</section>
 
 <main>
-  <section>
-    <div class="colhead"><b>任务</b><span id="progTxt">—</span></div>
-    <div class="bar"><input id="filter" placeholder="筛选任务（组号或名称）" oninput="render()"></div>
-    <div class="progline"><div id="progBar"></div></div>
+  <section class="card">
+    <div class="cardhead"><b>任务</b><span class="k" id="progTxt" title="已完成的组数 / 课程总组数">—</span></div>
+    <div class="bar"><input id="filter" placeholder="筛选任务（组号或名称）" oninput="render()" title="输入组号（如 u2g12）或名称的一部分，只显示匹配的任务。"></div>
+    <div class="meter" title="课程完成进度"><span>完成度</span><div class="track"><i id="progBar"></i></div><b id="progPct">—</b></div>
     <div id="list"></div>
   </section>
-  <section>
-    <div class="colhead"><b>运行</b><span id="selInfo">未选择任务</span></div>
-    <div class="bar">
-      <button class="primary" id="btnSel" onclick="run({groups:sel})" disabled title="只跑左侧选中的那一个任务组">跑选中</button>
-      <button id="btnUnit" onclick="run({unit:curUnit})" disabled title="跑选中任务所在的整章">跑当前章</button>
-      <button onclick="run({all:true})" title="跑课程里所有还没完成的任务组">全部未完成</button>
-      <button class="danger" onclick="stop()">停止</button>
-      <span style="flex:1"></span>
-      <label class="chk" title="勾上后，已经做过的任务也会重做并覆盖原分数"><input type="checkbox" id="force"> 强制重跑</label>
+
+  <section class="card">
+    <div class="cardhead"><b>运行</b><span class="k" id="selInfo">还没选任务</span></div>
+    <div class="acts">
+      <button class="btn" id="btnAll" onclick="run({all:true})" title="把课程里所有还没完成的任务组跑完，已经完成的自动跳过。多数人只需要点这个。">跑完所有未完成</button>
+      <button class="btn btn-sm alt" id="btnSel" onclick="run({groups:sel})" disabled title="只跑左边选中的那一个任务组。先在左边点一下任务。">只跑选中这一组</button>
+      <button class="btn btn-sm alt" id="btnUnit" onclick="run({unit:curUnit})" disabled title="跑选中任务所在的整章。先在左边点一下该章里的任意任务。">跑这一章</button>
+      <button class="btn btn-sm stop" onclick="stop()" title="立刻停止正在跑的任务。已经做完的题目分数会保留。">停止</button>
+      <label class="chk" title="勾上后，已经做过的任务也会重做并覆盖原来的分数。只想补没做的就别勾。"><input type="checkbox" id="force"> 强制重跑</label>
     </div>
-    <div class="panel">
-      <div class="kv"><b>当前组</b><span id="curGid">—</span></div>
-      <div class="kv"><b>当前题目</b><span id="curQ">—</span></div>
-      <div class="kv"><b>状态</b><span id="curSt">空闲</span></div>
-      <div class="kv"><b>最近得分</b><span id="curSc">—</span></div>
-      <div class="kv"><b>本题进度</b><span id="prog">—</span></div>
+    <div class="metrics">
+      <div class="kv" title="正在处理的任务组编号"><b>当前组</b><span id="curGid">—</span></div>
+      <div class="kv" title="这一组里第几题 / 共几题"><b>当前题目</b><span id="curQ">—</span></div>
+      <div class="kv" title="合成语音 → 评测 → 提交，进行到哪一步"><b>状态</b><span id="curSt">空闲</span></div>
+      <div class="kv" title="这一组已经做了多少题"><b>本题进度</b><span id="prog">—</span></div>
+      <div class="stamp" title="平台语音评测服务给的真实分数（最近一次）。不是伪造的。"><b id="curSc">—</b><span>最近得分</span></div>
     </div>
     <div class="split">
-      <div class="pane"><div class="panehead">运行日志</div><pre id="log"></pre></div>
-      <div class="pane"><div class="panehead">历史记录</div>
+      <div class="pane"><div class="panehead" title="跑课过程的实时输出。合成、评测、提交每一步都有记录，出错会写明原因。">运行日志</div><pre id="log"></pre></div>
+      <div class="pane"><div class="panehead" title="每跑完一组记一行：时间、组号、结果、得分。">历史记录</div>
         <div class="tblwrap"><table><thead><tr><th>时间</th><th>组</th><th>状态</th><th class="n">得分</th></tr></thead><tbody id="hist"></tbody></table></div>
       </div>
     </div>
@@ -177,34 +241,15 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
 
 <div id="mask" onclick="closeSettings()"></div>
 <aside id="drawer">
-  <div class="dhead"><b>设置</b><span class="st">只影响当前账号环境</span><span style="flex:1"></span>
+  <div class="dhead"><b>设置</b><span class="k">只影响当前账号</span><span style="flex:1"></span>
     <button class="ghost" onclick="closeSettings()">关闭</button></div>
   <div class="tabs">
-    <button id="tabBtn-course" onclick="showTab('course')">课程</button>
-    <button id="tabBtn-ai" onclick="showTab('ai')">AI</button>
-    <button id="tabBtn-tts" onclick="showTab('tts')">语音合成</button>
+    <button class="tab" id="tabBtn-tts" onclick="showTab('tts')" title="用哪种声音念答案。默认 Windows 内置语音，免配置、离线、免费。">语音合成</button>
+    <button class="tab" id="tabBtn-ai" onclick="showTab('ai')" title="只有「个人陈述」「双人互动」这类要自己组织答案的题才会用到。不配也能跑。">AI</button>
+    <button class="tab" id="tabBtn-course" onclick="showTab('course')" title="换一门课。一般在内置浏览器里打开课时就会自动识别，不用手动填。">课程</button>
   </div>
   <div class="dbody">
-    <div class="tab" id="tab-course">
-      <div class="row"><label>当前课程</label><span class="st" id="courseInfo" style="white-space:normal">—</span></div>
-      <div class="row"><label>课程链接</label><input id="courseUrl" placeholder="粘贴课程/课时链接（浏览器地址栏整条）"></div>
-      <div class="row"><label></label><button class="primary" onclick="setCourse()">切换课程</button><span class="st" id="courseMsg"></span></div>
-      <div class="hint">
-        <b>怎么换课：</b>在内置浏览器里打开目标课程的任意一个课时，程序会自动识别并切换；也可以把地址栏整条链接粘到上面手动切。<br>
-        链接里要有 <b>course-v1:…</b> 和 <b>cid=…</b>，只粘其中一段会沿用另一段的旧值。
-      </div>
-    </div>
-    <div class="tab" id="tab-ai">
-      <div class="row"><label>接口地址</label><input id="aiBase" placeholder="例如 https://api.openai.com/v1"></div>
-      <div class="row"><label>模型</label><input id="aiModel" placeholder="例如 gpt-4o-mini"></div>
-      <div class="row"><label>API Key</label><input id="aiKey" placeholder="只存本机 ai.json" type="password"></div>
-      <div class="row"><label></label><button class="primary" onclick="saveAI()">保存</button><span class="st" id="aiState">—</span></div>
-      <div class="hint">
-        只有<b>陈述题 / 双人互动题</b>（要自己组织答案的）会调模型生成；朗读题永远直接读原文，不花钱。<br>
-        接口地址要带版本段（如 <b>/v1</b>），不要带 <b>/chat/completions</b>。留空 Key 表示沿用已保存的。
-      </div>
-    </div>
-    <div class="tab" id="tab-tts">
+    <div class="pane2" id="tab-tts">
       <div class="row"><label>后端</label>
         <select id="ttsProvider" onchange="ttsProv()"
           title="选择语音合成后端：&#10;• Windows 内置 (SAPI)：离线、零密钥、免费，用系统装的中/英文语音，音质一般但最稳&#10;• MiMo TTS：小米开放平台，支持预置音色、文本设计音色、音频样本克隆，需 API Key&#10;• OpenAI 兼容：任何 /audio/speech 接口（OpenAI、Fish Audio、本地 TTS 网关…），需 base+model+voice+key">
@@ -228,89 +273,136 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}
         <input id="ttsKey" placeholder="API Key（可留空沿用）" type="password"
           title="该后端的密钥：&#10;• SAPI 不需要&#10;• MiMo：小米开放平台 API Key（sk-…），也可用环境变量 XIAOMI_API_KEY&#10;• OpenAI 兼容：服务商密钥&#10;留空表示沿用已保存的 Key（只存在本机 环境目录\tts.json）。"></div>
       <div class="row"><label></label>
-        <button class="primary" onclick="saveTTS()" title="把当前选择写入 环境目录\tts.json：provider、模型、音色/样本路径、Key。保存时会先校验克隆样本是否存在、格式（mp3/wav）与大小（≤10 MB），失败会在右边红字说明。">保存</button>
-        <span class="tag" style="cursor:help;background:#1d2733"
-          title="怎么配：&#10;1) 选后端（SAPI 免配置；MiMo 需 Key；OpenAI 兼容需 base 可写 tts.json）&#10;2) MiMo 选模型：预置音色 / 文本设计 / 样本克隆&#10;3) 填音色或样本路径、填 Key&#10;4) 保存 → 右边显示当前生效配置&#10;5) 跑任意课时，日志首行会打印 tts=…&#10;配置文件：&lt;环境&gt;\tts.json；模板 utalk\tts.example.json；命令行等价参数 --tts / --tts-model / --tts-clone / --tts-base / --tts-key">?</span>
-        <span class="st" id="ttsState">—</span></div>
+        <button class="btn btn-sm" onclick="saveTTS()" title="把当前选择写进本机 环境目录\tts.json：后端、模型、音色/样本路径、Key。保存时会先校验克隆样本是否存在、格式（mp3/wav）与大小（≤10 MB）。">保存</button>
+        <span class="tag"
+          title="怎么配：&#10;1) 选后端（SAPI 免配置；MiMo 需 Key；OpenAI 兼容需 base 可写 tts.json）&#10;2) MiMo 选模型：预置音色 / 文本设计 / 样本克隆&#10;3) 填音色或样本路径、填 Key&#10;4) 保存 → 右边显示当前生效配置&#10;5) 跑任意课时，日志首行会打印 tts=…&#10;配置文件：&lt;环境&gt;\tts.json；模板 utalk\tts.example.json；命令行等价参数 --tts / --tts-model / --tts-clone / --tts-base / --tts-key">怎么配？</span>
+        <span class="k" id="ttsState">—</span></div>
       <div class="hint" id="ttsHint">—</div>
+    </div>
+
+    <div class="pane2" id="tab-ai">
+      <div class="row"><label>接口地址</label><input id="aiBase" placeholder="例如 https://api.openai.com/v1" title="OpenAI 兼容的接口地址，要带版本段（如 /v1），不要带 /chat/completions。"></div>
+      <div class="row"><label>模型</label><input id="aiModel" placeholder="例如 gpt-4o-mini" title="模型名，例如 gpt-4o-mini / qwen-plus / deepseek-chat。"></div>
+      <div class="row"><label>API Key</label><input id="aiKey" placeholder="只存本机 ai.json" type="password" title="只写进本机的 ai.json，不会上传。留空表示沿用已保存的。"></div>
+      <div class="row"><label></label><button class="btn btn-sm" onclick="saveAI()">保存</button><span class="k" id="aiState">—</span></div>
+      <div class="hint">
+        只有<b>个人陈述 / 双人互动</b>这类「要自己组织答案」的题才会调模型；朗读题永远直接读原文，不花钱。<br>
+        不配也能跑：这两类题会退回读课程自带的题干、范文或台词。<br>
+        接口地址要带版本段（如 <code>/v1</code>），程序只在其后补 <code>/chat/completions</code>。
+      </div>
+    </div>
+
+    <div class="pane2" id="tab-course">
+      <div class="row"><label>当前课程</label><span id="courseName" style="font-weight:700">—</span></div>
+      <div class="row"><label>课程链接</label><input id="courseUrl" placeholder="粘贴课程/课时链接（浏览器地址栏整条）" title="在内置浏览器里打开目标课程的任意一个课时，把地址栏整条链接粘到这里。"></div>
+      <div class="row"><label></label><button class="btn btn-sm" onclick="setCourse()">切换课程</button><span class="k" id="courseMsg"></span></div>
+      <div class="hint" id="courseInfo">—</div>
+      <div class="hint">
+        <b>怎么换课：</b>在内置浏览器里打开目标课程的任意一个课时，程序会自动识别并切换，不用粘链接。<br>
+        手动切换时链接里要同时有 <code>course-v1:…</code> 和 <code>cid=…</code>；只给其中一段会沿用另一段的旧值。<br>
+        提交时若报「没有权限」，说明 <code>cid</code> 不是你这个账号在该课程的班级 —— 在 <code>utalk.unipus.cn</code> 首页点课程卡片，地址里的 <code>classId</code> 才是对的。
+      </div>
     </div>
   </div>
 </aside>
 
 <script>
-let envs=[],units=[],sel='',curUnit='',curGid='',since=0,timer=null,groupsIndex={};
+let envs=[],units=[],sel='',curUnit='',curGid='',since=0,groupsIndex={};
+const S={logged:false,busy:false,expire:0,courseId:'',courseName:'',shellOpen:false,tts:'',ai:''};
 const $=id=>document.getElementById(id);
-const q=new URLSearchParams(location.search);
 async function api(p,opt){const r=await fetch(p,opt);return r.json()}
 async function boot(){
   const d=await api('/api/envs');
   envs=d.envs||[];
   if(!envs.length){await api('/api/envs/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'默认账号'})});return boot()}
   const saved=localStorage.getItem('env')||envs[0].id;
-  $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?' (过期)':''}</option>`).join('');
+  $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?'（登录过期）':''}</option>`).join('');
   $('env').onchange=()=>{localStorage.setItem('env',$('env').value);sel='';curUnit='';selInfo();refresh(true);aiLoad();ttsLoad();courseLoad()};
-  refresh(true);aiLoad();ttsLoad();courseLoad();loginPoll();bootUpdate();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
+  refresh(true);aiLoad();ttsLoad();courseLoad();bootUpdate();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSettings()});
 }
-// 设置抽屉
+function curEnv(){return $('env').value}
+
+// ---------- 向导：只把「下一步」做成一个按钮 ----------
+function paintFlow(){
+  const ready=S.logged&&!!S.courseId;
+  document.body.classList.toggle('ready',ready);
+  const done=[S.logged||S.shellOpen,S.logged,!!S.courseId,false];
+  const cur=done.findIndex(d=>!d);
+  ['fs1','fs2','fs3','fs4'].forEach((id,i)=>{const el=$(id);if(el)el.className=(done[i]||i<cur)?'done':(i===cur?'now':'todo')});
+  const left=[S.logged||S.shellOpen,S.logged,!!S.courseId].filter(d=>!d).length;
+  $('flowTitle').textContent=ready?'可以开跑了':('还差 '+left+' 步就能开跑');
+  $('flowK').textContent=ready?'已就绪':'开始之前';
+  $('sumText').textContent=ready?('已登录'+(S.expire?('（到期 '+new Date(S.expire*1000).toLocaleDateString()+'）'):'')+' · '+(S.courseName||S.courseId)+(S.tts?(' · '+S.tts):'')+(S.ai?(' · '+S.ai):'')):'';
+  const b=$('flowBtn'),alt=$('flowAlt'),tip=$('flowTip');
+  if(!S.logged&&!S.shellOpen){
+    b.textContent='打开内置浏览器';b.onclick=openShell;
+    alt.style.display='';alt.textContent='用系统浏览器登录';alt.onclick=doLogin;
+    alt.title='旧方式：用系统默认浏览器登录后自动抓取。内置浏览器更稳，一般不用这个。';
+    tip.textContent='登录要人工过一次滑块验证码，程序只负责把登录后的 cookie 存下来。';
+  }else if(!S.logged){
+    b.textContent='我已登录，抓取登录态';b.onclick=harvestShell;
+    alt.style.display='';alt.textContent='重新打开内置浏览器';alt.onclick=openShell;alt.title='';
+    tip.textContent='在弹出的窗口里登录 Utalk（如果没登录成功，可以先关掉窗口再重新打开）。';
+  }else if(!S.courseId){
+    b.textContent='粘贴课程链接';b.onclick=()=>{openSettings('course');setTimeout(()=>$('courseUrl').focus(),60)};
+    alt.style.display='none';
+    tip.textContent='在内置浏览器里打开课程的任意一个课时，程序会自动识别，一般不用手动粘。';
+  }
+  const dis=!ready;
+  $('btnAll').disabled=dis;$('btnSel').disabled=dis||!sel;$('btnUnit').disabled=dis||!curUnit;
+  if(dis)$('btnAll').title='先完成上面的步骤：登录 → 抓取登录态 → 确认课程。';
+  else $('btnAll').title='把课程里所有还没完成的任务组跑完，已经完成的自动跳过。多数人只需要点这个。';
+}
 function openSettings(t){$('drawer').classList.add('open');$('mask').classList.add('open');showTab(t||'tts')}
 function closeSettings(){$('drawer').classList.remove('open');$('mask').classList.remove('open')}
 function showTab(t){
   for(const n of ['course','ai','tts']){
     $('tab-'+n).style.display=(n===t)?'block':'none';
-    $('tabBtn-'+n).className=(n===t)?'on':'';
+    $('tabBtn-'+n).className='tab'+((n===t)?' on':'');
   }
 }
-function setStep(id,cls){const e=$(id);if(e)e.className='step '+cls}
 async function courseLoad(){
   if(!curEnv())return;
   try{
     const c=await api('/api/course?env='+curEnv());
-    const nm=c.name||(c.courseId||'').replace('course-v1:','');
-    $('courseName').textContent=nm||'—';
-    $('courseState').textContent=c.courseId?('classId '+c.classId):'';
-    $('courseInfo').textContent=c.courseId?(nm+' · '+c.courseId+' · classId '+c.classId):'还没有课程，按下面两种方式之一设置';
-    setStep('stCourse',c.courseId?'ok':'bad');
+    S.courseId=c.courseId||'';S.courseName=c.name||(c.courseId||'').replace('course-v1:','');
+    $('courseName').textContent=S.courseName||'—';
+    $('courseInfo').textContent=c.courseId?('当前：'+S.courseName+' · '+c.courseId+' · classId '+c.classId):'还没有课程：按下面两种方式之一设置。';
+    paintFlow();
   }catch(e){}
 }
-// 内置浏览器：app 模式窗口负责登录/选课；这里只"看"它在哪个课程/课时
-let shellBusy=false, lastShellUrl='', lastShellCourse='';
+let lastShellUrl='', lastShellCourse='';
 async function openShell(){
   if(!curEnv())return;
   $('shellName').textContent='正在打开内置浏览器…';
   const r=await api('/api/shell',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
-  if(!r.ok){$('shellName').textContent=r.error||'打开失败';return}
-  $('shellName').textContent='已打开，请在里面登录 / 选课';
-  shellBusy=true;
+  $('shellName').textContent=r.ok?'已打开，请在里面登录 / 选课':(r.error||'打开失败');
+  if(r.ok){S.shellOpen=true;paintFlow()}
 }
 async function harvestShell(){
   if(!curEnv())return;
-  $('loginMsg').style.color='#c6d2de';
-  $('loginMsg').textContent='正在读取内置浏览器的登录态…（最多 15 秒）';
+  $('loginMsg').style.color='#57504a';
+  $('loginMsg').textContent='正在读取登录态…（最多 15 秒）';
   const r=await api('/api/shell/harvest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
-  $('loginMsg').style.color=r.ok?'#7fd1a0':'#e08b7a';
+  $('loginMsg').style.color=r.ok?'#1f6b46':'#b02a15';
   $('loginMsg').textContent=r.ok?(r.msg||'已抓取'):(r.error||'抓取失败');
-  if(r.ok){refresh(true);courseLoad();loginPoll();}
+  if(r.ok){refresh(true);courseLoad()}
 }
-async function loginPoll(){
-  if(!curEnv())return;
-  try{
-    const st=await api('/api/login/status?env='+curEnv());
-    if(st.busy){$('loginState').textContent='等待登录…';$('loginState').style.color='#e0c07a'}
-    else if(st.logged){$('loginState').textContent='已登录'+(st.userId?' · uid '+st.userId:'');$('loginState').style.color='#7fd1a0'}
-    else{$('loginState').textContent='未登录';$('loginState').style.color='#e08b7a'}
-  }catch(e){}
+async function doLogin(){
+  const d=await api('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
+  if(d.busy)$('loginInfo').textContent='已打开浏览器，请登录后自动完成…';
 }
 async function shellPoll(){
   if(!curEnv())return;
-  loginPoll();
   try{
     const s=await api('/api/shell?env='+curEnv());
-    if(!s.open){$('shellName').textContent='窗口未打开';return}
+    S.shellOpen=!!s.open;
+    if(!s.open){$('shellName').textContent='内置浏览器未打开';paintFlow();return}
     const u=s.url||'';
-    if(u.includes('courseware/')) $('shellName').textContent='课时页 · '+(s.courseId||'')+(s.classId?' / '+s.classId:'');
-    else if(u.includes('utalk')) $('shellName').textContent='Utalk 首页 / 课程页';
-    else if(u) $('shellName').textContent=u.slice(0,90);
+    if(u.includes('courseware/')) $('shellName').textContent='内置浏览器：课时页 · '+(s.courseId||'')+(s.classId?' / '+s.classId:'');
+    else if(u.includes('utalk')) $('shellName').textContent='内置浏览器：Utalk 首页 / 课程页';
+    else if(u) $('shellName').textContent='内置浏览器：'+u.slice(0,80);
     // 检测到课程变了就自动切（不用再手动粘链接）；同一 URL 只尝试一次，避免失败刷屏
     if(s.courseId && s.courseId!==lastShellCourse && s.url!==lastShellUrl){
       lastShellUrl=s.url; lastShellCourse=s.courseId;
@@ -322,6 +414,7 @@ async function shellPoll(){
         else{courseMsg(r.error||'自动切换失败')}
       }
     }
+    paintFlow();
   }catch(e){}
 }
 function courseMsg(t){$('courseState').textContent=t;$('courseMsg').textContent=t}
@@ -333,6 +426,8 @@ async function setCourse(){
   if(r.ok){$('courseUrl').value='';courseMsg('已切换 · '+r.units+' 个单元');await courseLoad();refresh(true)}
   else{courseMsg(r.error||'切换失败')}
 }
+
+// ---------- 更新 ----------
 async function bootUpdate(){
   try{
     const st=await api('/api/update/status');
@@ -370,12 +465,12 @@ function updBox(title,text,err){
   let b=document.getElementById('updBox');
   if(!b){
     b=document.createElement('div');b.id='updBox';
-    b.style.cssText='position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:99;width:460px;max-width:92vw;background:#151b22;border:1px solid #2a3440;border-radius:10px;padding:18px 20px;box-shadow:0 18px 48px rgba(0,0,0,.55);font-size:14px';
-    b.innerHTML='<div id="updTitle" style="font-weight:600;margin-bottom:8px"></div><div id="updText" style="color:#9aa7b4;line-height:1.6;word-break:break-all"></div><div style="height:10px;background:#0d1218;border-radius:6px;margin:12px 0 6px"><div id="updBar" style="height:10px;width:0;background:#2f81f7;border-radius:6px;transition:width .3s"></div></div><div style="display:flex;justify-content:space-between;align-items:center"><span id="updPct" style="color:#5c6a78;font-size:12px"></span><button class="ghost" onclick="document.getElementById(\'updBox\').remove()">关闭</button></div>';
+    b.style.cssText='position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:99;width:460px;max-width:92vw;background:#fbf9f4;border:2px solid #17130f;border-radius:6px;box-shadow:8px 8px 0 #17130f;padding:18px 20px;font-size:14px';
+    b.innerHTML='<div id="updTitle" style="font-weight:800;margin-bottom:8px"></div><div id="updText" style="color:#57504a;line-height:1.7;word-break:break-all"></div><div style="height:10px;background:#ebe6db;border:1px solid rgba(23,19,15,.34);margin:12px 0 6px"><div id="updBar" style="height:100%;width:0;background:#d8381f;transition:width .3s"></div></div><div style="display:flex;justify-content:space-between;align-items:center"><span id="updPct" style="color:#6b645a;font-size:12px"></span><button class="ghost" onclick="document.getElementById(\'updBox\').remove()">关闭</button></div>';
     document.body.appendChild(b);
   }
   document.getElementById('updTitle').textContent=title;
-  document.getElementById('updTitle').style.color=err?'#e08b7a':'#c6d2de';
+  document.getElementById('updTitle').style.color=err?'#b02a15':'#17130f';
   document.getElementById('updText').textContent=text||'';
   if(err){document.getElementById('updBar').style.width='0';document.getElementById('updPct').textContent='';}
 }
@@ -404,6 +499,8 @@ function updPoll(tag){
     }
   },500);
 }
+
+// ---------- AI / 语音合成 ----------
 async function aiLoad(){
   if(!curEnv())return;
   try{
@@ -413,9 +510,9 @@ async function aiLoad(){
     $('aiKey').placeholder=a.hasKey?('已保存 '+a.keyMask+'（留空不改）'):'API Key（只存本机 ai.json）';
     const on=!!(a.hasKey&&a.base&&a.model);
     $('aiState').textContent=on?('已配置 · '+a.model):'未配置 · 陈述/互动题回退课程原文';
-    $('aiState').style.color=on?'#3fb950':'#d29922';
-    $('cfgAI').textContent=on?('AI：'+a.model):'AI：未配置';
-    $('cfgAI').style.color=on?'#3fb950':'#d29922';
+    $('aiState').style.color=on?'#1f6b46':'#a97a09';
+    S.ai=on?('AI '+a.model):'AI 未配置';
+    paintFlow();
   }catch(e){}
 }
 async function saveAI(){
@@ -423,7 +520,6 @@ async function saveAI(){
   const r=await api('/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(r.ok){$('aiKey').value='';aiLoad()}else alert(r.error||'保存失败');
 }
-function curEnv(){return $('env').value}
 async function ttsLoad(){
   if(!curEnv())return;
   try{
@@ -435,13 +531,13 @@ async function ttsLoad(){
     else {$('ttsModelSel').style.display='none';$('ttsModel').style.display='none';$('ttsVoice').value=s.voice||'';$('ttsKey').placeholder='SAPI 不需要 Key';}
     $('ttsKey').value='';
     let msg='';
-    if(t.provider==='sapi') msg='Windows 内置语音 · 不联网 · 零密钥';
+    if(t.provider==='sapi') msg='Windows 内置语音';
     else if(t.provider==='mimo') msg=t.clone?('克隆音色 · '+t.sample):('MiMo · '+(m.model||''));
     else msg='OpenAI 兼容 · '+(o.model||'');
-    if(t.sample&&String(t.sample).startsWith('!')){$('ttsState').textContent=t.sample; $('ttsState').style.color='#e08b7a';}
-    else {$('ttsState').textContent=msg+'（保存后生效）'; $('ttsState').style.color='#8b98a8';}
-    $('cfgVoice').textContent='语音：'+msg;
-    ttsProv();
+    if(t.sample&&String(t.sample).startsWith('!')){$('ttsState').textContent=t.sample; $('ttsState').style.color='#b02a15';}
+    else {$('ttsState').textContent=msg+'（保存后生效）'; $('ttsState').style.color='#6b645a';}
+    S.tts='语音 '+msg;
+    ttsProv();paintFlow();
   }catch(e){}
 }
 const TTS_HINTS={
@@ -491,7 +587,7 @@ async function saveTTS(){
   else if(p==='mimo'){
     const v=$('ttsVoice').value.trim();
     const model=$('ttsModelSel').value||'mimo-v2.5-tts';
-    if(model.includes('voiceclone')&&!/\.(mp3|wav)$/i.test(v)){$('ttsState').textContent='选 voiceclone 时「音色」要填样本音频的完整路径（.wav/.mp3）';$('ttsState').style.color='#e08b7a';return}
+    if(model.includes('voiceclone')&&!/\.(mp3|wav)$/i.test(v)){$('ttsState').textContent='选 voiceclone 时「音色」要填样本音频的完整路径（.wav/.mp3）';$('ttsState').style.color='#b02a15';return}
     body.mimo={model,voice:v};
     const k=$('ttsKey').value.trim(); if(k) body.mimo.key=k;
     if(model.includes('voiceclone')) $('ttsState').textContent='检查样本…';
@@ -500,36 +596,38 @@ async function saveTTS(){
     const k=$('ttsKey').value.trim(); if(k) body.openai.key=k;
   }
   const r=await api('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(r.ok){$('ttsKey').value='';ttsLoad()}else{$('ttsState').textContent=r.error||'保存失败';$('ttsState').style.color='#e08b7a'}
+  if(r.ok){$('ttsKey').value='';ttsLoad()}else{$('ttsState').textContent=r.error||'保存失败';$('ttsState').style.color='#b02a15'}
 }
+
+// ---------- 跑课 ----------
 async function refresh(reset){
   if(!curEnv())return;
   const st=await api('/api/login/status?env='+curEnv());
-  $('loginInfo').textContent=st.logged?('已登录'+(st.expire?(' · 到期 '+new Date(st.expire*1000).toLocaleDateString()):'')):(st.busy?('等待登录… '+(st.msg||'')):(st.msg||'未登录'));
-  const ok=!!st.logged&&!st.busy;
-  document.body.classList.toggle('needlogin',!ok);
-  setStep('stLogin',ok?'ok':(st.busy?'wait':'bad'));
+  S.logged=!!st.logged;S.busy=!!st.busy;S.expire=st.expire||0;
+  $('loginInfo').textContent=S.logged?('已登录'+(S.expire?(' · 到期 '+new Date(S.expire*1000).toLocaleDateString()):'')):(S.busy?('等待登录… '+(st.msg||'')):(st.msg||'未登录'));
   if(reset){const g=await api('/api/groups?env='+curEnv());units=g.units||[];render();const h=await api('/api/history?env='+curEnv());renderHist(h.rows||[]);since=0}
   const l=await api('/api/log?env='+curEnv()+'&since='+since);
   if(l.lines&&l.lines.length){$('log').textContent+=(l.lines.join('\n')+'\n');since=l.total;$('log').scrollTop=$('log').scrollHeight;parse(l.lines)}
-  $('dot').className='dot'+(l.active?' run':(st.logged?' on':''));
-  $('state').textContent=l.active?'运行中':'空闲';
+  const p=$('state');
+  p.className='pill'+(l.active?' run':'');
+  p.textContent=l.active?'运行中':'空闲';
   $('curSt').textContent=l.active?'音频生成 / 评测中':'空闲';
+  paintFlow();
 }
 function parse(lines){
   for(const s of lines){
     const m=s.match(/(u\d+g\d+)/);if(m){curGid=m[1];$('curGid').textContent=curGid}
     const qm=s.match(/\[(\d+)\/(\d+)\]/);if(qm){$('curQ').textContent=qm[1]+' / '+qm[2];$('prog').textContent=Math.round(qm[1]/qm[2]*100)+'%'}
-    const sm=s.match(/(?:score_avg|均分|score)\s*[=:]\s*([\d.]+)/i);if(sm){$('curSc').textContent=sm[1];$('curSc').style.color=Number(sm[1])>=85?'#3fb950':'#d29922'}
+    const sm=s.match(/(?:score_avg|均分|score)\s*[=:]\s*([\d.]+)/i);if(sm){$('curSc').textContent=sm[1];$('curSc').style.color=Number(sm[1])>=85?'#1f6b46':'#b02a15'}
     const em=s.match(/^\[exit (\d+)\]$/);if(em){setTimeout(()=>refresh(true),400)}
   }
 }
 function unitCaption(id){const u=units.find(x=>x.id===id);return u?(u.caption||u.id):''}
 function selInfo(){
-  $('selInfo').textContent=sel?('已选 '+sel+(curUnit?(' · '+unitCaption(curUnit)):'')):'未选择任务（在左侧点一个）';
-  $('btnSel').disabled=!sel;
-  $('btnUnit').disabled=!curUnit;
-  $('btnUnit').textContent=curUnit?('跑当前章（'+unitCaption(curUnit)+'）'):'跑当前章';
+  $('selInfo').textContent=sel?('已选 '+sel+(curUnit?(' · '+unitCaption(curUnit)):'')):'还没选任务';
+  $('btnSel').textContent=sel?('只跑 '+sel):'只跑选中这一组';
+  $('btnUnit').textContent=curUnit?('跑这一章（'+unitCaption(curUnit)+'）'):'跑这一章';
+  paintFlow();
 }
 function render(){
   const f=$('filter').value.toLowerCase();
@@ -544,27 +642,25 @@ function render(){
       body+=`<div class="node">${(n.name||'').trim()}</div>`;
       for(const g of gs){
         groupsIndex[g.gid]=g;
-        body+=`<div class="g ${g.done?'done':''} ${g.gid===sel?'sel':''}" data-g="${g.gid}" data-u="${u.id}" onclick="pick('${g.gid}','${u.id}')">
+        const tip=(g.done?'已完成':'未完成')+(g.score!=null?(' · 得分 '+g.score):'')+' · 点一下选中，再用右边「只跑这一组 / 跑这一章」';
+        body+=`<div class="g ${g.done?'done':''} ${g.gid===sel?'sel':''}" data-g="${g.gid}" data-u="${u.id}" title="${tip}" onclick="pick('${g.gid}','${u.id}')">
           <span class="nm">${g.name||''} · ${g.gid}</span><span class="sc">${g.score!=null?g.score:(g.done?'✓':'')}</span></div>`;
       }
     }
     if(body)html+=`<div class="unit">${u.caption||u.id}</div>${body}`;
   }
-  $('list').innerHTML=html||'<div class="empty">还没有目录：先在「登录」里完成登录与抓取，程序会自动拉取课时表</div>';
+  $('list').innerHTML=html||'<div class="empty">还没有课时表。先在上面完成「打开内置浏览器 → 抓取登录态」，程序会自动把课程目录拉下来。</div>';
   $('progTxt').textContent=total?('已完成 '+done+' / '+total):'—';
+  $('progPct').textContent=total?(Math.round(done/total*100)+'%'):'—';
   $('progBar').style.width=total?(done/total*100)+'%':'0';
 }
 function pick(g,u){sel=g;curUnit=u;render();selInfo()}
 function renderHist(rows){
-  $('hist').innerHTML=rows.length?rows.map(r=>`<tr><td>${new Date((r.t||0)*1000).toLocaleString()}</td><td>${r.gid||''}</td><td>${r.status||''}</td><td class="n">${r.score??''}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">暂无记录</td></tr>';
-}
-async function doLogin(){
-  const d=await api('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
-  if(d.busy)$('loginInfo').textContent='已打开浏览器，请登录后自动完成…';
+  $('hist').innerHTML=rows.length?rows.map(r=>`<tr><td>${new Date((r.t||0)*1000).toLocaleString()}</td><td>${r.gid||''}</td><td>${r.status||''}</td><td class="n">${r.score??''}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">还没有记录。跑完一组这里会多一行。</td></tr>';
 }
 async function run(o){
-  if(o.groups!==undefined&&!o.groups)return alert('先在左侧点一个任务');
-  if(o.unit!==undefined&&!o.unit)return alert('先在左侧点一个任务（用它所在的章）');
+  if(o.groups!==undefined&&!o.groups)return alert('先在左边点一个任务');
+  if(o.unit!==undefined&&!o.unit)return alert('先在左边点一个任务（用它所在的章）');
   const body={env:curEnv(),force:$('force').checked,...o};
   $('log').textContent='';since=0;
   const d=await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
