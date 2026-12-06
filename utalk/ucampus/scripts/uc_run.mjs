@@ -117,11 +117,14 @@ function buildBody(items, publish, valueFor) {
   const quesDatas = [], judges = [], isCompleted = [];
   for (const it of items) {
     const kids = it.content.children || [];
-    const vals = kids.map((k, i) => valueFor(it, k, i));
+    // role-play 整个对话只算一题（按行提交会报「题目数量不匹配」）；没有题目的子项也要带上 quesDatas
+    const rolePlay = it.content.replyType === 'role-play';
+    const slots = rolePlay ? [kids[0] || {}] : kids;
+    const vals = slots.map((k, i) => valueFor(it, k, i));
     const ans = { value: [], children: vals.map(v => ({ value: v, isDone: true })), progress: {}, record: { url: '' } };
     quesDatas.push({ instanceId: String(it.id), answer: JSON.stringify(ans), context: JSON.stringify({ state: 'submitted' }), contextVersion: 1, answerVersion: 2 });
-    kids.forEach((k, i) => {
-      judges.push({ value: vals[i].join(','), question_type: k.type, reply_type: k.replyType, versions: { course: publish, group: 1, template: 1, answer: 3, content: 0 }, payloads: [] });
+    slots.forEach((k, i) => {
+      judges.push({ value: vals[i].join(','), question_type: rolePlay ? it.content.type : k.type, reply_type: rolePlay ? it.content.replyType : k.replyType, versions: { course: publish, group: 1, template: 1, answer: 3, content: 0 }, payloads: [] });
       isCompleted.push(true);
     });
   }
@@ -321,6 +324,8 @@ async function main() {
           for (const it of items) {
             const kids = it.content.children || [];
             const r = final.get(String(it.id)) || reveal.get(String(it.id)) || { answers: [], analysis: [] };
+            const mine = body.quesDatas.find(q => q.instanceId === String(it.id));
+            const mineKids = mine ? JSON.parse(mine.answer).children : [];
             rec.items.push({
               id: String(it.id), quesId: it.quesId, type: it.content.replyType || it.content.type,
               passage: strip(((it.content.contents || []).find(x => x.text) || {}).text || '').slice(0, 600),
@@ -329,7 +334,7 @@ async function main() {
                 options: pool(it, k).map(o => ({ value: o.value, text: strip(o.text) })),
                 answer: ((r.answers[i] || {}).answers || []).map(String),
                 reference: strip(((r.analysis[i] || {}).analysis) || ''),
-                ours: body.quesDatas.find(q => q.instanceId === String(it.id)) ? JSON.parse(body.quesDatas.find(q => q.instanceId === String(it.id)).answer).children[i].value : [],
+                ours: (mineKids[i] || mineKids[0] || {}).value || [],
               })),
             });
           }
