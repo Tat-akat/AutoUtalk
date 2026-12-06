@@ -81,6 +81,11 @@ function finalValue(item, kid, i, revealedKid, hint) {
   if (ans.length) return { value: ans.map(String), mode: 'objective' };
   const ref = revealedKid && revealedKid.analysis ? strip(revealedKid.analysis) : '';
   if (ref) return { value: [ref], mode: 'reference' };
+  if (OBJ.has(t)) {
+    // 平台没公开答案的「主观选择题」（判分规则是 subjective）：填第一个选项，别塞英文句子
+    const p = pool(item, kid);
+    return { value: [p.length ? p[i % p.length].value : 'A'], mode: 'guess' };
+  }
   if (t === 'fillblank') return { value: [hint || 'ok'], mode: 'hint' };
   if (t === 'discussion') return { value: [DISCUSSION_TEXT], mode: 'comment' };
   if (VOICE.has(t) || t === 'multiFileUpload') return { value: [], mode: 'skipped' };
