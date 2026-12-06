@@ -48,7 +48,16 @@ const DISCUSSION_TEXT = 'It is a great topic. I really enjoy the video and have 
 
 const kidType = (item, kid) => kid.replyType || item.content.replyType || kid.type || item.content.type || '';
 const pool = (item, kid) => ((kid.options && kid.options.length) ? kid.options : (item.content.options || []));
-const kidText = kid => strip(kid.quesText || '') || (kid.rule && strip(kid.rule.text)) || '';
+// 小题文本：题干 → 判分规则里的句子 → 音频文件名（朗读题要读的就是它）→ 解析里的中文释义
+const kidText = kid => {
+  const direct = strip(kid.quesText || '') || (kid.rule && strip(kid.rule.text));
+  if (direct) return direct;
+  const cs = kid.contents || [];
+  const name = cs.map(x => String(x.name || '').replace(/\.(mp3|mp4|wav|m4a)$/i, '').trim()).find(Boolean);
+  if (name) return name;
+  const gloss = cs.flatMap(x => (x.explanations || []).map(e => strip(e.text))).find(Boolean);
+  return gloss || '';
+};
 
 // scoop 填空题：从题干里挖出每个空的示例词（(e.g. a / b)），没有就退回占位
 function scoopHints(item, n) {
