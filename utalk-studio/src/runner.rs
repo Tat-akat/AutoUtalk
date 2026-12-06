@@ -39,31 +39,58 @@ fn push_line(runs: &Runs, env: &str, line: String) {
     }
 }
 
+/// 一次运行：脚本、工作目录、参数、环境变量、运行槽位名。
+pub struct Job {
+    pub key: String,
+    pub script: PathBuf,
+    pub cwd: PathBuf,
+    pub args: Vec<String>,
+    pub envs: Vec<(String, String)>,
+    /// 有值就在跑完后把 run_report.json 转成历史（Utalk 用）
+    pub home: Option<PathBuf>,
+}
+
+/// Utalk 口语课：沿用原来的 autorun.mjs + UTALK_HOME
 pub fn spawn(root: PathBuf, env: String, args: Vec<String>, runs: Runs) -> Result<(), String> {
+    let dir = super::store::dir_of(&root, &env);
+    let script = root.join("autorun.mjs");
+    if !script.exists() { return Err(format!("找不到 {}", script.display())); }
+    let (cid, class_id) = super::course::course_of(&dir);
+    spawn_job(Job {
+        key: env,
+        script,
+        cwd: root.clone(),
+        args,
+        envs: vec![
+            ("UTALK_HOME".into(), dir.to_string_lossy().to_string()),
+            ("UTALK_COURSE_ID".into(), cid),
+            ("UTALK_CLASS_ID".into(), class_id),
+        ],
+        home: Some(dir),
+    }, runs)
+}
+
+pub fn spawn_job(job: Job, runs: Runs) -> Result<(), String> {
+    let key = job.key.clone();
     {
         let mut m = runs.lock().map_err(|e| e.to_string())?;
-        let st = m.entry(env.clone()).or_default();
+        let st = m.entry(key.clone()).or_default();
         if st.active { return Err("该环境已在运行".into()); }
         st.active = true;
         st.lines.clear();
         st.started = super::store::now();
-        st.target = args.join(" ");
+        st.target = job.args.join(" ");
         st.ok = None;
     }
-    let dir = super::store::dir_of(&root, &env);
-    let script = root.join("autorun.mjs");
-    if !script.exists() { return Err(format!("找不到 {}", script.display())); }
+    if !job.script.exists() { return Err(format!("找不到 {}", job.script.display())); }
 
-    let mut cmd = Command::new(node_bin(&root));
-    let (cid, class_id) = super::course::course_of(&dir);
-    cmd.arg(&script)
-        .args(&args)
-        .env("UTALK_HOME", &dir)
-        .env("UTALK_COURSE_ID", cid)
-        .env("UTALK_CLASS_ID", class_id)
-        .current_dir(&root)
+    let mut cmd = Command::new(node_bin(&job.cwd));
+    cmd.arg(&job.script)
+        .args(&job.args)
+        .current_dir(&job.cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for (k, v) in &job.envs { cmd.env(k, v); }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -71,12 +98,12 @@ pub fn spawn(root: PathBuf, env: String, args: Vec<String>, runs: Runs) -> Resul
     }
     let mut child = cmd.spawn().map_err(|e| format!("启动 node 失败: {e}"))?;
     let pid = child.id();
-    if let Ok(mut m) = runs.lock() { if let Some(st) = m.get_mut(&env) { st.pid = pid; } }
+    if let Ok(mut m) = runs.lock() { if let Some(st) = m.get_mut(&key) { st.pid = pid; } }
 
     let out = child.stdout.take();
     let err = child.stderr.take();
     let r1 = runs.clone();
-    let e1 = env.clone();
+    let e1 = key.clone();
     if let Some(o) = out {
         thread::spawn(move || {
             for line in BufReader::new(o).lines().map_while(Result::ok) {
@@ -85,7 +112,7 @@ pub fn spawn(root: PathBuf, env: String, args: Vec<String>, runs: Runs) -> Resul
         });
     }
     let r2 = runs.clone();
-    let e2 = env.clone();
+    let e2 = key.clone();
     if let Some(e) = err {
         thread::spawn(move || {
             for line in BufReader::new(e).lines().map_while(Result::ok) {
@@ -94,12 +121,13 @@ pub fn spawn(root: PathBuf, env: String, args: Vec<String>, runs: Runs) -> Resul
         });
     }
 
+    let home = job.home.clone();
     thread::spawn(move || {
         let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
-        super::store::import_report(&dir);
-        push_line(&runs, &env, format!("[exit {code}]"));
+        if let Some(h) = home { super::store::import_report(&h); }
+        push_line(&runs, &key, format!("[exit {code}]"));
         if let Ok(mut m) = runs.lock() {
-            if let Some(st) = m.get_mut(&env) {
+            if let Some(st) = m.get_mut(&key) {
                 st.active = false;
                 st.pid = 0;
                 st.ok = Some(code == 0);
