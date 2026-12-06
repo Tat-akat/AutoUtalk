@@ -133,6 +133,23 @@ fn resolve_root() -> PathBuf {
     base
 }
 
+// ---------- U校园（视听说教程）----------
+// 脚本在 <utalk>/ucampus/scripts/，每个账号环境的会话与产物在 <env>/ucampus/
+fn uc_root(utalk: &std::path::Path) -> PathBuf { utalk.join("ucampus") }
+fn uc_home(utalk: &std::path::Path, env: &str) -> PathBuf { store::dir_of(utalk, env).join("ucampus") }
+fn uc_key(env: &str) -> String { format!("uc:{env}") }
+fn node_of(dir: &std::path::Path) -> String {
+    if let Ok(p) = std::env::var("UTALK_NODE") { if !p.is_empty() { return p; } }
+    let bundled = dir.join("runtime").join("node.exe");
+    if bundled.exists() { return bundled.to_string_lossy().to_string(); }
+    "node".to_string()
+}
+fn uc_session(home: &std::path::Path) -> Value {
+    std::fs::read_to_string(home.join("session.json")).ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
 fn main() {
     let mut port: u16 = 8790;
     let args: Vec<String> = std::env::args().collect();
@@ -639,6 +656,143 @@ fn main() {
                     Ok(_) => json_resp(req, json!({ "ok": true })),
                     Err(e) => err_resp(req, 500, &e.to_string()),
                 }
+            }
+            // ---------- U校园（视听说教程）----------
+            (Method::Get, "/api/uc/status") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let home = uc_home(&utalk, &env);
+                let sess = uc_session(&home);
+                let exp = sess.get("exp").and_then(|v| v.as_i64()).unwrap_or(0);
+                let has_jwt = sess.get("jwt").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+                let key = uc_key(&env);
+                let busy = login_busy.lock().map(|m| m.contains(&key)).unwrap_or(false);
+                let msg = login_msg.lock().ok().and_then(|m| m.get(&key).cloned()).unwrap_or_default();
+                json_resp(req, json!({
+                    "ok": true,
+                    "logged": has_jwt && exp * 1000 > store::now() * 1000,
+                    "expire": exp,
+                    "user": sess.get("user").cloned().unwrap_or(Value::Null),
+                    "openId": sess.get("openId").cloned().unwrap_or(Value::Null),
+                    "busy": busy,
+                    "msg": msg,
+                    "hasScripts": uc_root(&utalk).join("scripts").join("uc_run.mjs").exists(),
+                    "home": home.to_string_lossy(),
+                }));
+            }
+            (Method::Post, "/api/uc/login") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let dir = store::dir_of(&utalk, &env);
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                let script = uc_root(&utalk).join("scripts").join("uc_login.mjs");
+                if !script.exists() { err_resp(req, 400, "找不到 uc_login.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
+                let key = uc_key(&env);
+                let busy = login_busy.lock().map(|m| m.contains(&key)).unwrap_or(false);
+                if busy { json_resp(req, json!({ "ok": true, "busy": true, "msg": "已经在登录中" })); continue; }
+                if let Ok(mut m) = login_busy.lock() { m.push(key.clone()); }
+                let (lb, lm, k2, home, node, script2, cwd2) = (login_busy.clone(), login_msg.clone(), key.clone(), uc_home(&utalk, &env), node_of(&utalk), script.clone(), uc_root(&utalk));
+                let (user, pass) = (s(&v, "user"), s(&v, "pass"));
+                std::thread::spawn(move || {
+                    if let Ok(mut m) = lm.lock() { m.insert(k2.clone(), "正在打开浏览器，请在窗口里登录 U校园…".into()); }
+                    let mut cmd = std::process::Command::new(node);
+                    cmd.arg(&script2).arg("--home").arg(&home).arg("--timeout").arg("300");
+                    if !user.is_empty() && !pass.is_empty() { cmd.arg("--user").arg(&user).arg("--pass").arg(&pass); }
+                    cmd.current_dir(&cwd2);
+                    let out = cmd.output();
+                    let msg = match out {
+                        Ok(o) => {
+                            let so = String::from_utf8_lossy(&o.stdout).to_string();
+                            let se = String::from_utf8_lossy(&o.stderr).to_string();
+                            let tail = so.lines().rev().find(|l| l.contains("账号：") || l.contains("会话已保存"))
+                                .or_else(|| so.lines().last()).unwrap_or("").to_string();
+                            if o.status.success() { if tail.is_empty() { "登录完成".to_string() } else { tail } }
+                            else { format!("登录失败：{}", se.lines().last().unwrap_or("未知错误")) }
+                        }
+                        Err(e) => format!("启动 node 失败：{e}"),
+                    };
+                    if let Ok(mut m) = lm.lock() { m.insert(k2.clone(), msg); }
+                    if let Ok(mut m) = lb.lock() { m.retain(|x| x != &k2); }
+                });
+                json_resp(req, json!({ "ok": true, "busy": true, "msg": "已打开浏览器，请在里面登录 U校园（填了账号密码会自动登录）" }));
+            }
+            (Method::Get, "/api/uc/plan") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let home = uc_home(&utalk, &env);
+                let script = uc_root(&utalk).join("scripts").join("uc_run.mjs");
+                if !script.exists() { err_resp(req, 400, "找不到 uc_run.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
+                if !home.join("session.json").exists() { err_resp(req, 400, "这个账号环境还没登录 U校园：先在上面点「登录 U校园」。"); continue; }
+                let out_dir = home.join("out");
+                let mut cmd = std::process::Command::new(node_of(&utalk));
+                cmd.arg(&script).arg("--plan-json").arg("--home").arg(&home).arg("--out").arg(&out_dir)
+                    .current_dir(uc_root(&utalk));
+                match cmd.output() {
+                    Ok(o) => {
+                        let so = String::from_utf8_lossy(&o.stdout).to_string();
+                        let line = so.lines().rev().find(|l| l.trim_start().starts_with('{')).unwrap_or("");
+                        match serde_json::from_str::<Value>(line) {
+                            Ok(v) => json_resp(req, v),
+                            Err(_) => err_resp(req, 400, &format!("拉目录失败：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("没有输出"))),
+                        }
+                    }
+                    Err(e) => err_resp(req, 500, &format!("启动 node 失败：{e}")),
+                }
+            }
+            (Method::Post, "/api/uc/run") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let home = uc_home(&utalk, &env);
+                if !store::dir_of(&utalk, &env).exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !home.join("session.json").exists() {
+                    err_resp(req, 400, "这个账号环境还没登录 U校园：先在上面点「登录 U校园」，登录完成后再跑。");
+                    continue;
+                }
+                let script = uc_root(&utalk).join("scripts").join("uc_run.mjs");
+                if !script.exists() { err_resp(req, 400, "找不到 uc_run.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
+                let mut a: Vec<String> = vec!["--home".into(), home.to_string_lossy().to_string(), "--out".into(), home.join("out").to_string_lossy().to_string()];
+                let groups = s(&v, "groups");
+                if !groups.is_empty() { a.push("--groups".into()); a.push(groups); }
+                let unit = s(&v, "unit");
+                if !unit.is_empty() { a.push("--unit".into()); a.push(unit); }
+                let only = s(&v, "only");
+                if !only.is_empty() { a.push("--only".into()); a.push(only); }
+                if b(&v, "force") { a.push("--force".into()); }
+                if b(&v, "dry") { a.push("--dry".into()); }
+                let delay = v.get("delay").and_then(|x| x.as_i64()).unwrap_or(12);
+                a.push("--delay".into()); a.push(delay.to_string());
+                let job = runner::Job {
+                    key: uc_key(&env),
+                    script,
+                    cwd: uc_root(&utalk),
+                    args: a,
+                    envs: vec![
+                        ("UC_HOME".into(), home.to_string_lossy().to_string()),
+                        ("UC_OUT".into(), home.join("out").to_string_lossy().to_string()),
+                    ],
+                    home: None,
+                };
+                match runner::spawn_job(job, runs.clone()) {
+                    Ok(_) => json_resp(req, json!({ "ok": true })),
+                    Err(e) => err_resp(req, 400, &e),
+                }
+            }
+            (Method::Post, "/api/uc/stop") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                match runner::stop(&uc_key(&env), &runs) { Ok(_) => json_resp(req, json!({ "ok": true })), Err(e) => err_resp(req, 400, &e) }
+            }
+            (Method::Get, "/api/uc/log") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let since: usize = query.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+                json_resp(req, runner::snapshot(&runs, &uc_key(&env), since));
+            }
+            (Method::Get, "/api/uc/answers") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let out_dir = uc_home(&utalk, &env).join("out");
+                let md = std::fs::read_to_string(out_dir.join("answers.md")).unwrap_or_default();
+                let result = std::fs::read_to_string(out_dir.join("result.json")).ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+                if md.is_empty() { err_resp(req, 400, "还没有答案库：先跑一次。"); continue; }
+                json_resp(req, json!({ "ok": true, "md": md, "result": result, "dir": out_dir.to_string_lossy() }));
             }
             (Method::Get, "/api/health") => json_resp(req, json!({ "ok": true, "name": "utalk-studio", "version": VERSION, "root": utalk.to_string_lossy() })),
             _ => err_resp(req, 404, "not found"),

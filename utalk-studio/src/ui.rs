@@ -97,7 +97,7 @@ main>.card{min-height:0;overflow:hidden}
 .meter .track{height:8px;background:var(--paper-2);border:1px solid var(--line-2);overflow:hidden}
 .meter .track i{display:block;height:100%;width:0;background:var(--ink);transition:width .6s cubic-bezier(.2,.7,.2,1)}
 .meter b{color:var(--ink);font-weight:700}
-#list{flex:1;overflow:auto;padding-bottom:8px}
+#list,#list2{flex:1;overflow:auto;padding-bottom:8px}
 .unit{position:sticky;top:0;z-index:2;background:var(--paper-2);border-bottom:1px solid var(--line-2);padding:5px 16px;
   font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;color:var(--ink-2)}
 .node{padding:8px 16px 2px;font-size:12.5px;color:var(--muted)}
@@ -155,6 +155,17 @@ td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
 .hint{font-size:13px;color:var(--muted);line-height:1.75;margin:14px 0 0;padding-top:12px;border-top:1px dashed var(--line-2)}
 .hint b{color:var(--ink);font-weight:700}
 .tag{font-family:var(--mono);font-size:11px;border:1px solid var(--line-2);border-radius:99px;padding:2px 9px;color:var(--ink-2);cursor:help}
+
+/* ---- U校园（视听说）平台 ---- */
+#ucMain,#ucFlow{display:none}
+#ucFlow{margin:18px 20px 0;padding:14px 18px 16px;flex:none}
+body.plat-uc #utalkMain,body.plat-uc #flow,body.plat-uc #setBtn,body.plat-uc #updBtn{display:none}
+body.plat-uc #ucMain{display:grid}
+body.plat-uc #ucFlow{display:block}
+#ucAns{flex:1;overflow:auto;margin:0;padding:14px 16px;font-family:var(--mono);font-size:12px;line-height:1.7;white-space:pre-wrap}
+#ucDelay{width:64px;padding:4px 6px}
+.ucrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1.5px solid var(--ink)}
+.ucrow input{flex:1;min-width:180px}
 </style></head><body>
 
 <header class="top"><div class="top-in">
@@ -170,6 +181,13 @@ td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
     </svg>
     <span class="brand-t"><span class="gd">A</span>uto<span class="gd">U</span>talk<small>UTALK 口语课自动化</small></span>
   </div>
+  <div class="field">
+    <span class="k" title="选平台：Utalk 口语课（原来的流程）或 U校园 视听说教程（新加的全自动做题）。两个平台共用同一套账号环境目录，登录态各存一份。">平台</span>
+    <select id="plat" onchange="setPlat(this.value)" title="Utalk 口语课：合成语音 → 评测 → 提交。&#10;U校园 视听说：先提交一次逼出公开答案 → 按答案重提 → 满分，再导出答案库。">
+      <option value="utalk">Utalk 口语课</option>
+      <option value="uc">U校园 视听说</option>
+    </select>
+  </div>
   <span class="k" id="verTag"></span>
   <span class="sep"></span>
   <div class="field">
@@ -182,7 +200,7 @@ td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
   <span id="loginInfo"></span>
   <span style="flex:1"></span>
   <button class="ghost" onclick="checkUpdate()" id="updBtn" title="对比 GitHub 上的最新发布；有新版本就自动下载、替换并重启。">检查更新</button>
-  <button class="btn btn-sm" onclick="openSettings('tts')" title="课程、AI、语音合成的配置都在这里。一般只用改「语音合成」。">设置</button>
+  <button class="btn btn-sm" id="setBtn" onclick="openSettings('tts')" title="课程、AI、语音合成的配置都在这里。一般只用改「语音合成」。">设置</button>
 </div></header>
 
 <section class="card" id="flow">
@@ -206,7 +224,7 @@ td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
   </div>
 </section>
 
-<main>
+<main id="utalkMain">
   <section class="card">
     <div class="cardhead"><b>任务</b><span class="k" id="progTxt" title="已完成的组数 / 课程总组数">—</span></div>
     <div class="bar"><input id="filter" placeholder="筛选任务（组号或名称）" oninput="render()" title="输入组号（如 u2g12）或名称的一部分，只显示匹配的任务。"></div>
@@ -234,6 +252,59 @@ td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
       <div class="pane"><div class="panehead" title="跑课过程的实时输出。合成、评测、提交每一步都有记录，出错会写明原因。">运行日志</div><pre id="log"></pre></div>
       <div class="pane"><div class="panehead" title="每跑完一组记一行：时间、组号、结果、得分。">历史记录</div>
         <div class="tblwrap"><table><thead><tr><th>时间</th><th>组</th><th>状态</th><th class="n">得分</th></tr></thead><tbody id="hist"></tbody></table></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<section class="card" id="ucFlow">
+  <div class="flow-top">
+    <span class="k">U校园 · 视听说教程</span>
+    <b id="ucFlowTitle">正在检查环境…</b>
+    <span id="ucSum"></span>
+    <span class="flow-msg"><span id="ucLoginMsg"></span></span>
+  </div>
+  <div class="ucrow">
+    <span class="k" title="U校园账号（手机号）。填了就能自动登录；留空则打开浏览器手动登录。">账号</span>
+    <input id="ucUser" placeholder="手机号（可留空，手动登录）" title="U校园登录账号，一般是手机号。留空则点「登录 U校园」后自己在弹出的浏览器里登录。">
+    <span class="k" title="登录密码。只用于本次自动填表登录，程序不会上传；留空则手动登录。">密码</span>
+    <input id="ucPass" type="password" placeholder="密码（可留空）" title="只用于本次自动填表登录，保存在本机当前账号环境的 ucampus 目录里，不会上传。留空则手动登录。">
+    <button class="btn btn-sm" id="ucLoginBtn" onclick="ucLogin()" title="打开一个只属于当前账号的浏览器窗口登录 U校园，登录完成后程序自动把 jwt + cookie 存进当前账号环境。">登录 U校园</button>
+    <button class="ghost" id="ucPlanBtn" onclick="ucPlan(true)" title="重新拉一次课程目录和各组完成状态。跑完之后也建议点一次刷新。">拉取课程目录</button>
+    <span class="k" id="ucTip"></span>
+  </div>
+</section>
+
+<main id="ucMain">
+  <section class="card">
+    <div class="cardhead"><b>任务</b><span class="k" id="ucProgTxt" title="已完成的组数 / 课程总组数">—</span></div>
+    <div class="bar"><input id="ucFilter" placeholder="筛选任务（名称或题型）" oninput="ucRender()" title="输入名称或题型的一部分（如 single-choice、Discussion），只显示匹配的任务。"></div>
+    <div class="meter" title="课程完成进度"><span>完成度</span><div class="track"><i id="ucProgBar"></i></div><b id="ucProgPct">—</b></div>
+    <div id="list2"></div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead"><b>运行</b><span class="k" id="ucSelInfo">还没选任务</span></div>
+    <div class="acts">
+      <button class="btn" id="ucBtnAll" onclick="ucRun({all:true})" title="把课程里所有还没完成的组做掉：客观题先提交一次逼出公开答案，再按答案重提拿满分；视频 / 文本 / 自评直接标记已学；口语与上传题只标记完成。">跑完所有未完成</button>
+      <button class="btn btn-sm alt" id="ucBtnSel" onclick="ucRun({groups:ucSel})" disabled title="只跑左边选中的那一组。先在左边点一下任务。">只跑选中这一组</button>
+      <button class="btn btn-sm alt" id="ucBtnUnit" onclick="ucRun({unit:ucUnit})" disabled title="跑选中任务所在的整个单元。先在左边点一下该单元里的任意任务。">跑这一单元</button>
+      <button class="btn btn-sm stop" onclick="ucStop()" title="立刻停止。已经提交的题目和分数会保留。">停止</button>
+      <label class="chk" title="勾上后，已经完成的组也会重做并覆盖原来的答案。只想补没做的就别勾。"><input type="checkbox" id="ucForce"> 强制重跑</label>
+      <label class="chk" style="margin-left:0" title="每组之间的间隔秒数。平台连续提交约 6–8 次会返回「操作过于频繁」，调大更稳；被限流后脚本会自己退避重试。"><input type="number" id="ucDelay" value="12" min="0" max="120"> 组间隔(秒)</label>
+    </div>
+    <div class="metrics">
+      <div class="kv" title="正在处理的任务组"><b>当前组</b><span id="ucCurGid">—</span></div>
+      <div class="kv" title="这一组的题型（平台 tab / base）"><b>题型</b><span id="ucCurType">—</span></div>
+      <div class="kv" title="这一组走到哪一步：标记已学 / 提交中 / 完成"><b>状态</b><span id="ucCurSt">空闲</span></div>
+      <div class="kv" title="本次运行已经处理了多少组"><b>总进度</b><span id="ucProg">—</span></div>
+      <div class="stamp" title="这一组提交后的平台得分（客观题两轮后应为 100%）。主观题、口语题、上传题不计分，显示 0% 属正常。"><b id="ucCurSc">—</b><span>本组得分</span></div>
+    </div>
+    <div class="split">
+      <div class="pane"><div class="panehead" title="跑课过程的实时输出：每组一行，含题型、状态、得分。">运行日志</div><pre id="ucLog"></pre></div>
+      <div class="pane"><div class="panehead" style="display:flex;align-items:center;gap:12px" title="跑完会把答案写进 answers.md / answers.json（当前账号环境目录的 ucampus\out 下）。"><span>答案库</span>
+        <span style="flex:1"></span><button class="ghost" onclick="ucAnswers()" title="读取最近一次跑出来的答案库（answers.md）。">刷新答案库</button></div>
+        <pre id="ucAns">还没有答案库。跑完一次后点「刷新答案库」。</pre>
       </div>
     </div>
   </section>
@@ -317,10 +388,13 @@ async function boot(){
   if(!envs.length){await api('/api/envs/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'默认账号'})});return boot()}
   const saved=localStorage.getItem('env')||envs[0].id;
   $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?'（登录过期）':''}</option>`).join('');
-  $('env').onchange=()=>{localStorage.setItem('env',$('env').value);sel='';curUnit='';selInfo();refresh(true);aiLoad();ttsLoad();courseLoad()};
-  refresh(true);aiLoad();ttsLoad();courseLoad();bootUpdate();setInterval(refresh,1600);setInterval(shellPoll,2500);shellPoll();
+  $('env').onchange=()=>{localStorage.setItem('env',$('env').value);sel='';curUnit='';selInfo();refresh(true);aiLoad();ttsLoad();courseLoad();
+    ucSel='';ucUnit='';ucSince=0;ucUnits=[];ucRender();ucSelInfo();if(plat()==='uc'){ucStatus();ucPlan(false);ucAnswers()}};
+  refresh(true);aiLoad();ttsLoad();courseLoad();bootUpdate();setInterval(poll,1600);setInterval(shellPoll,2500);shellPoll();applyPlat();
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSettings()});
 }
+function plat(){return localStorage.getItem('plat')||'utalk'}
+function poll(){if(plat()==='uc')ucPoll();else refresh(false)}
 function curEnv(){return $('env').value}
 
 // ---------- 向导：只把「下一步」做成一个按钮 ----------
@@ -374,8 +448,7 @@ async function courseLoad(){
 }
 let lastShellUrl='', lastShellCourse='';
 async function openShell(){
-  if(!curEnv())return;
-  $('shellName').textContent='正在打开内置浏览器…';
+  if(!curEnv())return;  $('shellName').textContent='正在打开内置浏览器…';
   const r=await api('/api/shell',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
   $('shellName').textContent=r.ok?'已打开，请在里面登录 / 选课':(r.error||'打开失败');
   if(r.ok){S.shellOpen=true;paintFlow()}
@@ -394,7 +467,7 @@ async function doLogin(){
   if(d.busy)$('loginInfo').textContent='已打开浏览器，请登录后自动完成…';
 }
 async function shellPoll(){
-  if(!curEnv())return;
+  if(!curEnv()||plat()==='uc')return;
   try{
     const s=await api('/api/shell?env='+curEnv());
     S.shellOpen=!!s.open;
@@ -601,7 +674,7 @@ async function saveTTS(){
 
 // ---------- 跑课 ----------
 async function refresh(reset){
-  if(!curEnv())return;
+  if(!curEnv()||plat()==='uc')return;
   const st=await api('/api/login/status?env='+curEnv());
   S.logged=!!st.logged;S.busy=!!st.busy;S.expire=st.expire||0;
   $('loginInfo').textContent=S.logged?('已登录'+(S.expire?(' · 到期 '+new Date(S.expire*1000).toLocaleDateString()):'')):(S.busy?('等待登录… '+(st.msg||'')):(st.msg||'未登录'));
@@ -676,6 +749,126 @@ async function newEnv(){
   const n=prompt('账号名称（例如 账号A）');if(!n)return;
   const d=await api('/api/envs/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n})});
   if(d.ok){localStorage.setItem('env',d.id);location.reload()}
+}
+
+// ---------- U校园（视听说教程）----------
+let ucUnits=[],ucSel='',ucUnit='',ucSince=0,ucLogged=false,ucPlanBusy=false,ucWasActive=false;
+function setPlat(p){localStorage.setItem('plat',p);applyPlat()}
+function applyPlat(){
+  const p=plat();$('plat').value=p;
+  document.body.classList.toggle('plat-uc',p==='uc');
+  if(p==='uc'){ucStatus();ucPlan(false);ucAnswers();ucSelInfo()}else{refresh(true)}
+}
+async function ucStatus(){
+  if(!curEnv())return;
+  try{
+    const s=await api('/api/uc/status?env='+curEnv());
+    ucLogged=!!s.logged;
+    const u=s.user||{};
+    if(s.logged)$('ucFlowTitle').textContent='已登录 · '+(u.name||'')+(u.phone?(' / '+u.phone):'')+(u.school?(' · '+u.school):'');
+    else if($('ucFlowTitle').textContent==='正在检查环境…')$('ucFlowTitle').textContent='还没登录';
+    $('ucSum').textContent=s.logged?(s.expire?(' · 到期 '+new Date(s.expire*1000).toLocaleDateString()):''):'';
+    $('loginInfo').textContent=s.logged?('U校园已登录'+(s.expire?(' · 到期 '+new Date(s.expire*1000).toLocaleDateString()):'')):(s.busy?'等待登录…':'U校园未登录');
+    if(s.busy||s.msg){$('ucLoginMsg').textContent=s.msg||'正在登录…';$('ucLoginMsg').style.color=s.busy?'':'#1f6b46'}
+    if(!s.hasScripts){$('ucTip').textContent='找不到 utalk\\ucampus\\scripts\\uc_run.mjs —— 重新打包一次';$('ucTip').style.color='#b02a15'}
+    else{$('ucTip').textContent=s.logged?'点「拉取课程目录」看任务，或直接「跑完所有未完成」':'登录后才能跑';$('ucTip').style.color=''}
+    $('ucBtnAll').disabled=!s.logged;$('ucBtnSel').disabled=!s.logged||!ucSel;$('ucBtnUnit').disabled=!s.logged||!ucUnit;
+  }catch(e){}
+}
+async function ucLogin(){
+  if(!curEnv())return;
+  const body={env:curEnv(),user:$('ucUser').value.trim(),pass:$('ucPass').value};
+  $('ucLoginMsg').style.color='';
+  $('ucLoginMsg').textContent='正在打开浏览器…';
+  const r=await api('/api/uc/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  $('ucLoginMsg').textContent=r.ok?(r.msg||'已打开浏览器，请在窗口里登录 U校园'):(r.error||'启动失败');
+  $('ucLoginMsg').style.color=r.ok?'':'#b02a15';
+  setTimeout(ucStatus,1500);
+}
+async function ucPlan(force){
+  if(!curEnv()||ucPlanBusy)return;
+  ucPlanBusy=true;$('ucPlanBtn').textContent='拉取中…';
+  try{
+    const r=await api('/api/uc/plan?env='+curEnv());
+    if(r.ok){
+      ucUnits=r.units||[];
+      ucRender();ucSelInfo();
+      if(r.book)$('ucFlowTitle').textContent='已登录 · '+r.book;
+      $('ucSum').textContent=(r.course?(' · '+r.course):'')+' · 待做 '+(r.todo||0)+' / '+(r.total||0);
+    }else{$('ucLoginMsg').textContent=r.error||'拉目录失败';$('ucLoginMsg').style.color='#b02a15'}
+  }catch(e){$('ucLoginMsg').textContent='拉目录失败：'+e;$('ucLoginMsg').style.color='#b02a15'}
+  ucPlanBusy=false;$('ucPlanBtn').textContent='拉取课程目录';
+}
+function ucRender(){
+  const f=($('ucFilter').value||'').toLowerCase();
+  let html='',total=0,done=0;
+  for(const u of ucUnits){
+    let body='';
+    for(const g of (u.groups||[])){
+      total++;if(g.done)done++;
+      if(f&&!((g.name||'')+' '+(g.base||'')+' '+(g.tab||'')+' '+g.gid).toLowerCase().includes(f))continue;
+      const tip=(g.done?'已完成':'未完成')+' · '+g.tab+' / '+g.base+' · 点一下选中，再用右边「只跑这一组 / 跑这一单元」';
+      body+=`<div class="g ${g.done?'done':''} ${g.gid===ucSel?'sel':''}" title="${tip}" onclick="ucPick('${g.gid}','${u.id}')">
+          <span class="nm">${g.name||''} · <span class="k">${g.base||''}</span></span><span class="sc">${g.done?'✓':''}</span></div>`;
+    }
+    if(body)html+=`<div class="unit">${u.name||u.id}</div>${body}`;
+  }
+  $('list2').innerHTML=html||'<div class="empty">还没有课程目录。先在上面「登录 U校园」，再点「拉取课程目录」。</div>';
+  $('ucProgTxt').textContent=total?('已完成 '+done+' / '+total):'—';
+  $('ucProgPct').textContent=total?(Math.round(done/total*100)+'%'):'—';
+  $('ucProgBar').style.width=total?(done/total*100)+'%':'0';
+}
+function ucPick(g,u){ucSel=g;ucUnit=u;ucRender();ucSelInfo()}
+function ucSelInfo(){
+  const un=ucUnits.find(x=>x.id===ucUnit);
+  $('ucSelInfo').textContent=ucSel?('已选 '+ucSel+(un?(' · '+un.name):'')):'还没选任务';
+  $('ucBtnSel').textContent=ucSel?('只跑 '+ucSel):'只跑选中这一组';
+  $('ucBtnUnit').textContent=ucUnit?('跑这一单元（'+((un&&un.name)||'')+'）'):'跑这一单元';
+  $('ucBtnSel').disabled=!ucLogged||!ucSel;$('ucBtnUnit').disabled=!ucLogged||!ucUnit;
+}
+async function ucRun(o){
+  if(!curEnv())return;
+  if(o.groups!==undefined&&!o.groups)return alert('先在左边点一个任务');
+  if(o.unit!==undefined&&!o.unit)return alert('先在左边点一个任务（用它所在的单元）');
+  const body={env:curEnv(),force:$('ucForce').checked,delay:Number($('ucDelay').value||12),...o};
+  $('ucLog').textContent='';ucSince=0;
+  const d=await api('/api/uc/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!d.ok){$('ucLog').textContent='[启动失败] '+(d.error||'未知原因')+'\n';alert(d.error||'启动失败')}
+  else{$('ucLog').textContent='已启动，正在等第一行日志…\n'}
+}
+async function ucStop(){await api('/api/uc/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})})}
+async function ucPoll(){
+  if(!curEnv())return;
+  try{
+    const l=await api('/api/uc/log?env='+curEnv()+'&since='+ucSince);
+    if(l.lines&&l.lines.length){$('ucLog').textContent+=(l.lines.join('\n')+'\n');ucSince=l.total;$('ucLog').scrollTop=$('ucLog').scrollHeight;ucParse(l.lines)}
+    if(!l.active)$('ucCurSt').textContent='空闲';
+    if(ucWasActive&&!l.active){ucWasActive=false;setTimeout(()=>{ucPlan(true);ucAnswers()},800)}
+    if(l.active)ucWasActive=true;
+  }catch(e){}
+}
+function ucParse(lines){
+  for(const s of lines){
+    const m=s.match(/^\[(\d+)\/(\d+)\]\s+(.+?)\s+\(([^)]+)\)\s+(\S+)\s+→\s+(.+)$/);
+    if(m){
+      $('ucProg').textContent=m[1]+' / '+m[2];
+      $('ucCurGid').textContent=m[5];
+      $('ucCurType').textContent=m[4];
+      const rest=m[6];
+      $('ucCurSt').textContent=rest.startsWith('失败')?'失败':(rest.startsWith('标记')?'标记已学':'已提交');
+      const sc=rest.match(/得分\s*(\d+)%/);
+      $('ucCurSc').textContent=sc?(sc[1]+'%'):'—';
+      $('ucCurSc').style.color=(sc&&Number(sc[1])>=100)?'#1f6b46':'#b02a15';
+    }
+    const w=s.match(/平台限流，(\d+)s/);if(w)$('ucCurSt').textContent='限流退避 '+w[1]+'s';
+  }
+}
+async function ucAnswers(){
+  if(!curEnv())return;
+  try{
+    const r=await api('/api/uc/answers?env='+curEnv());
+    $('ucAns').textContent=r.ok?(r.md||'（答案库是空的）'):(r.error||'还没有答案库');
+  }catch(e){}
 }
 boot();
 </script></body></html>"##;

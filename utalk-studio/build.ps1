@@ -81,6 +81,17 @@ foreach ($f in @("manifest.json", "panel.js")) {
   if (Test-Path $src) { Copy-Item $src (Join-Path $dstUtalk "extension\$f") -Force }
 }
 
+# U校园（视听说教程）脚本：Studio 的「U校园」平台靠它登录 / 拉目录 / 做题
+$srcUc = Join-Path $Root "utalk\ucampus\scripts"
+if (Test-Path $srcUc) {
+  $dstUc = Join-Path $dstUtalk "ucampus\scripts"
+  New-Item -ItemType Directory -Force -Path $dstUc | Out-Null
+  foreach ($f in @("uc_api.mjs", "uc_login.mjs", "uc_run.mjs")) {
+    $src = Join-Path $srcUc $f
+    if (Test-Path $src) { Copy-Item $src (Join-Path $dstUc $f) -Force }
+  }
+}
+
 # bundled node runtime so the target machine needs nothing installed
 if (-not $SkipRuntime) {
   $localNode = Get-Command node -ErrorAction SilentlyContinue
