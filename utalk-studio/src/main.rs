@@ -785,6 +785,50 @@ fn main() {
                 let since: usize = query.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
                 json_resp(req, runner::snapshot(&runs, &uc_key(&env), since));
             }
+            (Method::Post, "/api/uc/video") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let home = uc_home(&utalk, &env);
+                if !store::dir_of(&utalk, &env).exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !home.join("session.json").exists() {
+                    err_resp(req, 400, "这个账号环境还没登录 U校园：先在上面点「登录 U校园」。");
+                    continue;
+                }
+                let script = uc_root(&utalk).join("scripts").join("uc_video.mjs");
+                if !script.exists() { err_resp(req, 400, "找不到 uc_video.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
+                let mut a: Vec<String> = vec!["--home".into(), home.to_string_lossy().to_string()];
+                let rate = v.get("rate").and_then(|x| x.as_i64()).unwrap_or(2);
+                a.push("--rate".into()); a.push(rate.to_string());
+                let groups = s(&v, "groups");
+                if !groups.is_empty() { a.push("--groups".into()); a.push(groups); }
+                let unit = s(&v, "unit");
+                if !unit.is_empty() { a.push("--unit".into()); a.push(unit); }
+                if b(&v, "force") { a.push("--force".into()); }
+                let (user, pass) = (s(&v, "user"), s(&v, "pass"));
+                if !user.is_empty() && !pass.is_empty() { a.push("--user".into()); a.push(user); a.push("--pass".into()); a.push(pass); }
+                let job = runner::Job {
+                    key: format!("ucv:{env}"),
+                    script,
+                    cwd: uc_root(&utalk),
+                    args: a,
+                    envs: vec![("UC_HOME".into(), home.to_string_lossy().to_string())],
+                    home: None,
+                };
+                match runner::spawn_job(job, runs.clone()) {
+                    Ok(_) => json_resp(req, json!({ "ok": true })),
+                    Err(e) => err_resp(req, 400, &e),
+                }
+            }
+            (Method::Post, "/api/uc/video/stop") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                match runner::stop(&format!("ucv:{env}"), &runs) { Ok(_) => json_resp(req, json!({ "ok": true })), Err(e) => err_resp(req, 400, &e) }
+            }
+            (Method::Get, "/api/uc/video/log") => {
+                let env = query.get("env").cloned().unwrap_or_default();
+                let since: usize = query.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+                json_resp(req, runner::snapshot(&runs, &format!("ucv:{env}"), since));
+            }
             (Method::Get, "/api/uc/answers") => {
                 let env = query.get("env").cloned().unwrap_or_default();
                 let out_dir = uc_home(&utalk, &env).join("out");
