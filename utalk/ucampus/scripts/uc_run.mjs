@@ -234,12 +234,13 @@ async function main() {
               passage: strip(((it.content.contents || []).find(x => x.text) || {}).text || '').slice(0, 600),
               questions: kids.map((k, i) => {
                 const al = mod && mod.answerList ? mod.answerList[String(flat + i)] : null;
+                const raw = al && al.student_answer ? al.student_answer.answers : undefined;
                 return {
                   text: kidText(k),
                   options: pool(it, k).map(o => ({ value: o.value, text: strip(o.text) })),
                   answer: ((r.answers[i] || {}).answers || []).map(String),
                   reference: strip(((r.analysis[i] || {}).analysis) || ''),
-                  ours: al && al.student_answer && al.student_answer.answers ? al.student_answer.answers : [],
+                  ours: Array.isArray(raw) ? raw.map(String) : (raw === undefined || raw === null ? [] : [String(raw)]),
                   right: al ? al.right ?? null : null,
                 };
               }),
@@ -394,11 +395,12 @@ function toMarkdown(a) {
     for (const it of g.items) {
       if (it.passage) L.push('', `> ${it.passage}`);
       it.questions.forEach((q, i) => {
-        const ans = q.answer.length ? q.answer.join(' / ') : (q.reference || (q.ours.length ? q.ours.join(' / ') : '（无标准答案）'));
+        const ours = Array.isArray(q.ours) ? q.ours : [];
+        const ans = q.answer.length ? q.answer.join(' / ') : (q.reference || (ours.length ? ours.join(' / ') : '（无标准答案）'));
         const num = /^\s*\d+\s*[.、)）]/.test(q.text || '') ? '' : `${i + 1}. `;
         L.push(`${num}${q.text || '(题干见原文)'} → **${ans}**`);
         if (q.options.length) L.push(`   - 选项：${q.options.map(o => `${o.value}. ${o.text}`).join(' | ')}`);
-        if (q.ours && q.ours.length && q.answer.length && q.ours.join(',') !== q.answer.join(',')) L.push(`   - 我的答案：${q.ours.join(' / ')}`);
+        if (ours.length && q.answer.length && ours.join(',') !== q.answer.join(',')) L.push(`   - 我的答案：${ours.join(' / ')}`);
       });
     }
     L.push('');
