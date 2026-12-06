@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "utalk-studio"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "base64 0.21.7",
  "hmac",

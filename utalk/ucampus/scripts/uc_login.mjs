@@ -9,8 +9,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { saveSession, sessionFile, getUser, mintAnnotator } from './uc_api.mjs';
+import { sleep, ensureBrowser, openPage } from './uc_browser.mjs';
 
 const args = process.argv.slice(2);
 const flag = n => args.includes(`--${n}`);
@@ -21,48 +21,6 @@ const TIMEOUT = Number(opt('timeout', 180)) * 1000;
 const USER = opt('user', process.env.UC_USER || '');
 const PASS = opt('pass', process.env.UC_PASS || '');
 const LOGIN_URL = 'https://ucloud.unipus.cn/portal/sso/login';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-function findBrowser() {
-  if (process.env.UC_BROWSER && fs.existsSync(process.env.UC_BROWSER)) return process.env.UC_BROWSER;
-  const cands = [
-    path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft/Edge/Application/msedge.exe'),
-    path.join(process.env.ProgramFiles || '', 'Microsoft/Edge/Application/msedge.exe'),
-    path.join(process.env.ProgramFiles || '', 'Google/Chrome/Application/chrome.exe'),
-    path.join(process.env['ProgramFiles(x86)'] || '', 'Google/Chrome/Application/chrome.exe'),
-    path.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/Application/chrome.exe'),
-  ];
-  const hit = cands.find(p => p && fs.existsSync(p));
-  if (!hit) throw new Error('找不到 Edge / Chrome，用 UC_BROWSER 指定浏览器路径');
-  return hit;
-}
-
-const version = async () => { try { return await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json(); } catch { return null; } };
-
-class CDP {
-  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); }
-  static async connect(url) {
-    const ws = new WebSocket(url);
-    const c = new CDP(ws);
-    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('CDP 连接失败')); });
-    ws.onmessage = ev => {
-      const m = JSON.parse(ev.data);
-      const p = m.id && c.pending.get(m.id);
-      if (p) { c.pending.delete(m.id); m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); }
-    };
-    return c;
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); });
-  }
-  async eval(expression) {
-    const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (r.exceptionDetails) throw new Error('页面 JS 异常：' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
-    return r.result.value;
-  }
-  close() { try { this.ws.close(); } catch { } }
-}
 
 const READ_JWT = `(() => {
   let jwt = '';
@@ -94,28 +52,13 @@ const b64json = s => JSON.parse(Buffer.from(s.replace(/-/g, '+').replace(/_/g, '
 
 async function main() {
   fs.mkdirSync(HOME, { recursive: true });
-  let ver = await version();
-  let child = null;
-  if (!ver) {
-    if (flag('attach')) throw new Error(`端口 ${PORT} 上没有调试浏览器，去掉 --attach 重新跑`);
-    const exe = findBrowser();
-    const profile = path.join(HOME, 'browser-profile');
-    const argv = [`--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,900'];
-    if (flag('headless')) argv.push('--headless=new');
-    if (!flag('no-open')) argv.push(LOGIN_URL);
-    console.log('启动浏览器：', exe);
-    child = spawn(exe, argv, { detached: true, stdio: 'ignore' });
-    child.unref();
-    for (let i = 0; i < 60 && !ver; i++) { await sleep(500); ver = await version(); }
-    if (!ver) throw new Error('浏览器没起来，检查端口 ' + PORT);
-  } else {
-    console.log('复用已有调试浏览器：', ver.Browser);
-  }
+  const { ver, spawned } = await ensureBrowser({
+    home: HOME, port: PORT, attach: flag('attach'), headless: flag('headless'),
+    url: flag('no-open') ? '' : LOGIN_URL,
+  });
+  console.log(spawned ? '浏览器已启动：' + ver.Browser : '复用已有调试浏览器：' + ver.Browser);
 
-  const pages = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-  let page = pages.find(p => p.type === 'page' && /unipus/.test(p.url)) || pages.find(p => p.type === 'page');
-  if (!page) throw new Error('浏览器里没有标签页');
-  const c = await CDP.connect(page.webSocketDebuggerUrl);
+  const { c } = await openPage(PORT, 'unipus');
   try {
     let st = await c.eval(READ_JWT);
     if (!st.jwt && !/unipus/.test(st.url)) { await c.send('Page.navigate', { url: LOGIN_URL }); await sleep(2500); st = await c.eval(READ_JWT); }

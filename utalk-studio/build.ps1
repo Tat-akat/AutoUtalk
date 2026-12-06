@@ -86,7 +86,7 @@ $srcUc = Join-Path $Root "utalk\ucampus\scripts"
 if (Test-Path $srcUc) {
   $dstUc = Join-Path $dstUtalk "ucampus\scripts"
   New-Item -ItemType Directory -Force -Path $dstUc | Out-Null
-  foreach ($f in @("uc_api.mjs", "uc_login.mjs", "uc_run.mjs")) {
+  foreach ($f in @("uc_api.mjs", "uc_browser.mjs", "uc_login.mjs", "uc_run.mjs", "uc_video.mjs")) {
     $src = Join-Path $srcUc $f
     if (Test-Path $src) { Copy-Item $src (Join-Path $dstUc $f) -Force }
   }

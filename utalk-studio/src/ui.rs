@@ -289,7 +289,9 @@ body.plat-uc #ucFlow{display:block}
       <button class="btn" id="ucBtnAll" onclick="ucRun({all:true})" title="把课程里所有还没完成的组做掉：客观题先提交一次逼出公开答案，再按答案重提拿满分；视频 / 文本 / 自评直接标记已学；口语与上传题只标记完成。">跑完所有未完成</button>
       <button class="btn btn-sm alt" id="ucBtnSel" onclick="ucRun({groups:ucSel})" disabled title="只跑左边选中的那一组。先在左边点一下任务。">只跑选中这一组</button>
       <button class="btn btn-sm alt" id="ucBtnUnit" onclick="ucRun({unit:ucUnit})" disabled title="跑选中任务所在的整个单元。先在左边点一下该单元里的任意任务。">跑这一单元</button>
-      <button class="btn btn-sm stop" onclick="ucStop()" title="立刻停止。已经提交的题目和分数会保留。">停止</button>
+      <button class="btn btn-sm alt" id="ucBtnVideo" onclick="ucVideo()" title="视频组（看过就算）不能靠接口标记：点这个会打开播放器，把每个视频按下面的倍速自动播完，播完平台自己标记已完成。">看视频（自动倍速）</button>
+      <label class="chk" style="margin-left:0" title="看视频时的播放倍速。2 倍速最省时间；平台按播完算完成。"><input type="number" id="ucRate" value="2" min="1" max="4" step="0.5" style="width:56px"> 倍速</label>
+      <button class="btn btn-sm stop" onclick="ucStop()" title="立刻停止。已经提交 / 已经播完的进度会保留。">停止</button>
       <label class="chk" title="勾上后，已经完成的组也会重做并覆盖原来的答案。只想补没做的就别勾。"><input type="checkbox" id="ucForce"> 强制重跑</label>
       <label class="chk" style="margin-left:0" title="每组之间的间隔秒数。平台连续提交约 6–8 次会返回「操作过于频繁」，调大更稳；被限流后脚本会自己退避重试。"><input type="number" id="ucDelay" value="12" min="0" max="120"> 组间隔(秒)</label>
     </div>
@@ -752,7 +754,7 @@ async function newEnv(){
 }
 
 // ---------- U校园（视听说教程）----------
-let ucUnits=[],ucSel='',ucUnit='',ucSince=0,ucLogged=false,ucPlanBusy=false,ucWasActive=false;
+let ucUnits=[],ucSel='',ucUnit='',ucSince=0,ucVSince=0,ucLogged=false,ucPlanBusy=false,ucWasActive=false;
 function setPlat(p){localStorage.setItem('plat',p);applyPlat()}
 function applyPlat(){
   const p=plat();$('plat').value=p;
@@ -772,7 +774,7 @@ async function ucStatus(){
     if(s.busy||s.msg){$('ucLoginMsg').textContent=s.msg||'正在登录…';$('ucLoginMsg').style.color=s.busy?'':'#1f6b46'}
     if(!s.hasScripts){$('ucTip').textContent='找不到 utalk\\ucampus\\scripts\\uc_run.mjs —— 重新打包一次';$('ucTip').style.color='#b02a15'}
     else{$('ucTip').textContent=s.logged?'点「拉取课程目录」看任务，或直接「跑完所有未完成」':'登录后才能跑';$('ucTip').style.color=''}
-    $('ucBtnAll').disabled=!s.logged;$('ucBtnSel').disabled=!s.logged||!ucSel;$('ucBtnUnit').disabled=!s.logged||!ucUnit;
+    $('ucBtnAll').disabled=!s.logged;$('ucBtnSel').disabled=!s.logged||!ucSel;$('ucBtnUnit').disabled=!s.logged||!ucUnit;$('ucBtnVideo').disabled=!s.logged;
   }catch(e){}
 }
 async function ucLogin(){
@@ -831,20 +833,35 @@ async function ucRun(o){
   if(o.groups!==undefined&&!o.groups)return alert('先在左边点一个任务');
   if(o.unit!==undefined&&!o.unit)return alert('先在左边点一个任务（用它所在的单元）');
   const body={env:curEnv(),force:$('ucForce').checked,delay:Number($('ucDelay').value||12),...o};
-  $('ucLog').textContent='';ucSince=0;
+  $('ucLog').textContent='';ucSince=0;ucVSince=0;
   const d=await api('/api/uc/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!d.ok){$('ucLog').textContent='[启动失败] '+(d.error||'未知原因')+'\n';alert(d.error||'启动失败')}
   else{$('ucLog').textContent='已启动，正在等第一行日志…\n'}
 }
-async function ucStop(){await api('/api/uc/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})})}
+async function ucStop(){
+  await api('/api/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
+  await api('/api/uc/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
+  await api('/api/uc/video/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
+}
+async function ucVideo(){
+  if(!curEnv())return;
+  const body={env:curEnv(),rate:Number($('ucRate').value||2),user:$('ucUser').value.trim(),pass:$('ucPass').value};
+  $('ucLog').textContent='';ucSince=0;ucVSince=0;
+  const d=await api('/api/uc/video',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!d.ok){$('ucLog').textContent='[启动失败] '+(d.error||'未知原因')+'\n';alert(d.error||'启动失败')}
+  else{$('ucLog').textContent='已启动，正在打开播放器（首次会先过 SSO 登录）…\n'}
+}
 async function ucPoll(){
   if(!curEnv())return;
   try{
     const l=await api('/api/uc/log?env='+curEnv()+'&since='+ucSince);
     if(l.lines&&l.lines.length){$('ucLog').textContent+=(l.lines.join('\n')+'\n');ucSince=l.total;$('ucLog').scrollTop=$('ucLog').scrollHeight;ucParse(l.lines)}
-    if(!l.active)$('ucCurSt').textContent='空闲';
-    if(ucWasActive&&!l.active){ucWasActive=false;setTimeout(()=>{ucPlan(true);ucAnswers()},800)}
-    if(l.active)ucWasActive=true;
+    const lv=await api('/api/uc/video/log?env='+curEnv()+'&since='+ucVSince);
+    if(lv.lines&&lv.lines.length){$('ucLog').textContent+=(lv.lines.join('\n')+'\n');ucVSince=lv.total;$('ucLog').scrollTop=$('ucLog').scrollHeight;ucParse(lv.lines)}
+    const active=!!(l.active||lv.active);
+    if(!active)$('ucCurSt').textContent='空闲';
+    if(ucWasActive&&!active){ucWasActive=false;setTimeout(()=>{ucPlan(true);ucAnswers()},800)}
+    if(active)ucWasActive=true;
   }catch(e){}
 }
 function ucParse(lines){
