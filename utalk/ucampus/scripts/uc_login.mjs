@@ -2,7 +2,7 @@
 // U校园登录：起一个带调试端口的 Edge/Chrome（独立 profile），等登录完成后把 jwt + cookie 写进 session.json
 //
 //   node scripts/uc_login.mjs                          # 打开浏览器，手动登录，登录后自动抓会话
-//   node scripts/uc_login.mjs --user 17343138414 --pass '!Zjy...'   # 自动填表登录（无验证码时可用）
+//   node scripts/uc_login.mjs --user <手机号> --pass '<密码>'   # 自动填表登录（无验证码时可用）
 //   node scripts/uc_login.mjs --attach                 # 复用已经在跑的调试浏览器（默认端口 9333）
 //
 // 选项：--port 9333  --home <目录>  --timeout 180  --no-open  --headless
