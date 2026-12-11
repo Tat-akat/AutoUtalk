@@ -211,7 +211,6 @@ fn main() {
                 if busy { json_resp(req, json!({ "ok": true, "busy": true })); continue; }
                 if let Ok(mut m) = login_busy.lock() { m.push(env.clone()); }
                 let (lb, lm, e2, d2) = (login_busy.clone(), login_msg.clone(), env.clone(), dir.clone());
-                let class_id = course::course_of(&dir).1;
                 std::thread::spawn(move || {
                     if let Ok(mut m) = lm.lock() { m.insert(e2.clone(), "正在启动浏览器…".into()); }
                     let rep_lm = lm.clone();
@@ -219,7 +218,7 @@ fn main() {
                     let report = move |msg: &str| {
                         if let Ok(mut m) = rep_lm.lock() { m.insert(rep_env.clone(), msg.to_string()); }
                     };
-                    let msg = match browser::login(&d2, 600, &class_id, &report) {
+                    let msg = match browser::login(&d2, 600, &report) {
                         Ok(m) => m,
                         Err(e) => format!("登录失败: {e}"),
                     };
@@ -347,8 +346,7 @@ fn main() {
                 let dir = store::dir_of(&utalk, &env);
                 if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
                 let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先打开内置浏览器并在里面登录"); continue; } };
-                let (_, class_id) = course::course_of(&dir);
-                match browser::harvest(&dir, port, &class_id) {
+                match browser::harvest(&dir, port) {
                     Ok(msg) => json_resp(req, json!({ "ok": true, "msg": msg })),
                     Err(e) => err_resp(req, 400, &e),
                 }

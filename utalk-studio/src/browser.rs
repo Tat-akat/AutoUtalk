@@ -286,7 +286,7 @@ fn dump_debug(env_dir: &Path, flat: &serde_json::Map<String, Value>, status: u16
 }
 
 /// 阻塞式登录，返回给人看的说明。调用方应放到独立线程里跑。
-pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(&str)) -> Result<String, String> {
+pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result<String, String> {
     std::fs::create_dir_all(env_dir.join(".browser")).map_err(|e| e.to_string())?;
     let port = free_port();
     let exe = browser_cmd();
@@ -388,9 +388,11 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
     }
 
     report("已检测到登录 cookie，正在补播放器会话");
-    // 不再让浏览器跳播放器页（那会触发页面初始化录音机 → "Permission denied by system"），
-    // 改成服务端直接拉一次播放器页，从 Set-Cookie 里取 sessionid / csrftoken / ucontent
-    bootstrap_session(&mut flat, class_id);
+    // 平台现在要求浏览器自己走一遍统一认证才下发 ucontent 的会话 cookie，服务端直连拿不到，见 handshake
+    if let Err(e) = handshake(&mut cdp, &mut flat) {
+        let _ = child.kill();
+        return Err(e);
+    }
 
     let msg = persist(env_dir, &mut flat);
     let _ = child.kill();
@@ -399,36 +401,32 @@ pub fn login(env_dir: &Path, timeout_secs: u64, class_id: &str, report: &dyn Fn(
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-/// 用已有 cookie 直接请求播放器页，把 Set-Cookie 里的会话 cookie 并进 flat
-fn bootstrap_session(flat: &mut serde_json::Map<String, Value>, class_id: &str) {
-    let hdr = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
-    let mut take = |resp: ureq::Response, flat: &mut serde_json::Map<String, Value>| {
-        for c in resp.all("set-cookie") {
-            if let Some(nv) = c.split(';').next() {
-                if let Some((k, v)) = nv.split_once('=') {
-                    let (k, v) = (k.trim(), v.trim());
-                    if k.is_empty() || v.is_empty() { continue; }
-                    flat.insert(k.to_string(), json!(v));
-                }
-            }
-        }
-    };
-    let url = format!("{HOST}/_utalk_default/pc.html?cid={class_id}");
-    if let Ok(r) = ureq::get(&url).timeout(Duration::from_secs(25))
-        .set("Cookie", &hdr).set("User-Agent", UA)
-        .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-        .call()
-    { take(r, flat); }
-    // 播放器页没给 csrftoken 时，再用 API 请求兜一次
-    if !flat.contains_key("csrftoken") || !flat.contains_key("sessionid") {
-        let hdr2 = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
-        if let Ok(r) = ureq::get(&format!("{HOST}/auth/api/user")).timeout(Duration::from_secs(20))
-            .set("Cookie", &hdr2).set("User-Agent", UA)
-            .set("X-CSRFTOKEN", flat.get("csrftoken").and_then(|v| v.as_str()).unwrap_or(""))
-            .set("uni-client-ver", "12040")
-            .call()
-        { take(r, flat); }
+/// ucontent 的会话入口：会 302 到 /cas-auth/login/ → SSO，认证通过后回跳并下发 sessionid / csrftoken / ucontent
+const HANDSHAKE_URL: &str = "https://ucontent.unipus.cn/login?next=/course/api/user";
+
+/// 补 ucontent 的 sessionid / csrftoken / ucontent。
+/// 平台改版后这三个 cookie 只能由浏览器自己走一遍统一认证（/login → /cas-auth/login → SSO → 回跳）才下发：
+/// 服务端直连 /auth/api/user 只会被 302 到内网域名 lms-backend（本机 DNS 解析不了），播放器页又是纯静态页。
+/// 所以开一个后台标签页访问握手入口，等 cookie 落进同一个 profile 后关掉它 ——
+/// 不动用户正在看的窗口，也不加载播放器页（不会触发录音机权限弹窗）。
+fn handshake(cdp: &mut Cdp, flat: &mut serde_json::Map<String, Value>) -> Result<(), String> {
+    fn has(flat: &serde_json::Map<String, Value>, k: &str) -> bool {
+        flat.get(k).and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
     }
+    let target = cdp.call("Target.createTarget", json!({ "url": HANDSHAKE_URL, "background": true }), None)
+        .map_err(|e| format!("打开后台标签页失败：{e}"))?;
+    let tid = target.get("targetId").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let mut ok = false;
+    for _ in 0..20 {
+        sleep(Duration::from_millis(1000));
+        if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
+            for (k, val) in cookie_map(cookie_array(&v)) { flat.insert(k, val); }
+        }
+        if has(flat, "sessionid") && has(flat, "csrftoken") { ok = true; break; }
+    }
+    if !tid.is_empty() { let _ = cdp.call("Target.closeTarget", json!({ "targetId": tid }), None); }
+    if ok { return Ok(()); }
+    Err("没拿到 ucontent 的会话（sessionid / csrftoken）：内置浏览器里的登录可能已过期，重新登录后再点一次「已登录，抓取登录态」".into())
 }
 
 /// 把 CDP 读到的 cookie 落成 cookies.json，并换出 openId/userId
@@ -519,7 +517,7 @@ fn persist(env_dir: &Path, flat: &mut serde_json::Map<String, Value>) -> Result<
 }
 
 /// 从已经开着的内置浏览器里"收割"登录态（用户在那个窗口里自己登录完）
-pub fn harvest(env_dir: &Path, port: u16, class_id: &str) -> Result<String, String> {
+pub fn harvest(env_dir: &Path, port: u16) -> Result<String, String> {
     let ver = ureq::get(&format!("http://127.0.0.1:{port}/json/version"))
         .timeout(Duration::from_secs(5)).call().map_err(|e| format!("内置浏览器没响应: {e}"))?;
     let body = ver.into_string().map_err(|e| e.to_string())?;
@@ -537,9 +535,7 @@ pub fn harvest(env_dir: &Path, port: u16, class_id: &str) -> Result<String, Stri
         if i == 19 { return Err("内置浏览器里还没登录（没看到 jwt cookie）：先在窗口里登进去再点这里".into()); }
         sleep(Duration::from_millis(600));
     }
-    // 关键：不要让这个窗口跳播放器页（那页会去开录音机 → "Permission denied by system" 弹窗），
-    // sessionid / csrftoken 用服务端请求补，见 bootstrap_session
-    bootstrap_session(&mut flat, class_id);
+    handshake(&mut cdp, &mut flat)?;
     persist(env_dir, &mut flat)
 }
 
@@ -548,5 +544,8 @@ pub fn env_login_status(env_dir: &Path) -> (bool, i64) {
     let ck = super::store::cookies(env_dir);
     let expire = ck.pointer("/.unipus.cn/SSOExpireTime").and_then(|v| v.as_str())
         .and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-    (ck.get("jwtToke").is_some() && expire > super::store::now(), expire)
+    // 光有 jwtToke 不算登录：缺 ucontent 的 csrftoken 时跑课会被拒，界面必须回到「抓取登录态」那一步
+    let has_session = ck.pointer("/ucontent.unipus.cn/csrftoken").and_then(|v| v.as_str())
+        .map(|s| !s.is_empty()).unwrap_or(false);
+    (ck.get("jwtToke").is_some() && has_session && expire > super::store::now(), expire)
 }
