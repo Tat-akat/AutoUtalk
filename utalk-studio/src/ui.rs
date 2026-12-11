@@ -209,6 +209,7 @@ body.plat-uc #ucFlow{display:block}
     <b id="flowTitle">正在检查环境…</b>
     <span id="sumText"></span>
     <span class="flow-msg"><span id="shellName">内置浏览器未打开</span><span id="loginMsg"></span><span id="courseState"></span></span>
+    <button class="ghost" id="shellBtn" onclick="openShell()" title="随时打开内置浏览器：登录、选课、换课都在这个窗口里。窗口已经开着时不会再开新的。">打开内置浏览器</button>
     <button class="ghost" id="flowSet" onclick="openSettings('tts')" title="改语音合成 / AI / 课程">调整设置</button>
   </div>
   <ol class="tape" id="tape">
