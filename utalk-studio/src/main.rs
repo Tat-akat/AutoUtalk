@@ -38,6 +38,43 @@ fn upd_set(f: impl FnOnce(&mut UpdState)) {
 }
 fn mb(n: u64) -> f64 { n as f64 / 1_048_576.0 }
 
+/// GitHub Release 资产下载的镜像前缀（空串 = 直连 GitHub）。更新前会并发测速，取最快的一个。
+const GH_MIRRORS: &[(&str, &str)] = &[
+    ("", "GitHub 直连"),
+    ("https://gh-proxy.org/", "gh-proxy.org"),
+    ("https://gh-proxy.com/", "gh-proxy.com"),
+    ("https://ghfast.top/", "ghfast.top"),
+    ("https://ghproxy.net/", "ghproxy.net"),
+    ("https://mirror.ghproxy.com/", "mirror.ghproxy"),
+    ("https://github.moeyy.xyz/", "moeyy.xyz"),
+    ("https://gh.llkk.cc/", "gh.llkk.cc"),
+    ("https://ghproxy.cc/", "ghproxy.cc"),
+    ("https://gh-proxy.net/", "gh-proxy.net"),
+];
+
+/// 测一个下载源：用 HTTP Range 取前 128 KB（最多等 6 秒），返回 (可用 URL, 名称, 速度 B/s)，测不通速度记 0。
+fn probe_mirror(asset: &str, prefix: &str, name: &str) -> (String, String, f64) {
+    let u = format!("{}{}", prefix, asset);
+    let out = std::process::Command::new("curl.exe")
+        .args(["-sSL", "--max-time", "6", "-r", "0-131071", "-o", "NUL",
+            "-w", "%{http_code} %{speed_download} %{size_download}",
+            "-H", "User-Agent: AutoUtalk", &u])
+        .output();
+    let mut speed = 0.0f64;
+    if let Ok(o) = out {
+        let txt = String::from_utf8_lossy(&o.stdout).to_string();
+        let p: Vec<&str> = txt.split_whitespace().collect();
+        if p.len() >= 3 {
+            let code = p[0].parse::<u32>().unwrap_or(0);
+            let sp = p[1].parse::<f64>().unwrap_or(0.0);
+            let sz = p[2].parse::<u64>().unwrap_or(0);
+            // 200/206 且真的拿到了数据才算可用（错误页通常只有几 KB）
+            if (code == 200 || code == 206) && sz >= 16_384 && sp > 0.0 { speed = sp; }
+        }
+    }
+    (u, name.to_string(), speed)
+}
+
 fn head_size(url: &str) -> u64 {
     let out = std::process::Command::new("curl.exe")
         .args(["-sSIL", "--max-time", "25", url]).output();
@@ -476,48 +513,70 @@ fn main() {
                 let tag2 = tag.clone();
                 upd_set(|s| { *s = UpdState { busy: true, stage: "正在连接 GitHub…".into(), tag: tag2.clone(), ..Default::default() }; });
                 std::thread::spawn(move || {
-                    // 1) 下载（边下边报进度）
-                    let total = head_size(&url);
+                    // 1) 选源：并发测速（Range 取前 256 KB），按速度从快到慢依次尝试
+                    upd_set(|s| { s.stage = "正在比较各个下载源的速度…".into(); });
+                    let mut cands: Vec<(String, String, f64)> = GH_MIRRORS.iter().map(|(pre, name)| {
+                        let asset = url.clone();
+                        let pre = pre.to_string();
+                        let name = name.to_string();
+                        std::thread::spawn(move || probe_mirror(&asset, &pre, &name))
+                    }).filter_map(|h| h.join().ok()).collect();
+                    cands.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+                    let ok_list: Vec<(String, String, f64)> = cands.iter().filter(|c| c.2 > 0.0).cloned().collect();
+                    let pick_name = ok_list.first().map(|c| c.1.clone()).unwrap_or_else(|| "GitHub 直连".into());
+                    let pick_speed = ok_list.first().map(|c| c.2).unwrap_or(0.0);
+                    let mut trial: Vec<(String, String, f64)> = if ok_list.is_empty() {
+                        vec![(url.clone(), "GitHub 直连".to_string(), 0.0)]
+                    } else {
+                        let mut v = ok_list.clone();
+                        if !v.iter().any(|c| c.1 == "GitHub 直连") { v.push((url.clone(), "GitHub 直连".into(), 0.0)); }
+                        v
+                    };
+                    trial.truncate(5);
                     let zip = upd.join(format!("{}.zip", tag2));
                     let _ = std::fs::remove_file(&zip);
-                    upd_set(|s| { s.total = total; s.stage = "正在下载…".into(); });
-                    let child = std::process::Command::new("curl.exe")
-                        .args(["-sSL", "--retry", "3", "--retry-delay", "2", "--max-time", "1800",
-                            "-H", "User-Agent: AutoUtalk", "-o", &zip.to_string_lossy(), &url])
-                        .spawn();
-                    let mut child = match child {
-                        Ok(c) => c,
-                        Err(e) => { upd_set(|s| { s.busy = false; s.error = format!("启动下载失败: {e}"); s.stage = "失败".into(); }); return; }
-                    };
-                    let mut last = 0u64;
-                    loop {
-                        if let Ok(Some(st)) = child.try_wait() {
-                            if !st.success() {
-                                upd_set(|s| { s.busy = false; s.error = "下载失败（网络中断或被墙/代理拦截）".into(); s.stage = "失败".into(); });
-                                return;
-                            }
-                            break;
+                    let mut total = 0u64;
+                    let mut size = 0u64;
+                    let mut from = String::new();
+                    for (idx, (murl, mname, _sp)) in trial.iter().enumerate() {
+                        let _ = std::fs::remove_file(&zip);
+                        if total == 0 { total = head_size(murl); if total == 0 { total = head_size(&url); } }
+                        let head = if idx == 0 && pick_speed > 0.0 {
+                            format!("测速：{} 最快（{:.0} KB/s）", pick_name, pick_speed / 1024.0)
+                        } else { String::from("下载源") };
+                        upd_set(|s| { s.total = total; s.got = 0; s.pct = 0.0; s.stage = format!("{}，正在从 {} 下载…", head, mname); });
+                        let child = std::process::Command::new("curl.exe")
+                            .args(["-sSL", "--retry", "2", "--retry-delay", "2", "--max-time", "1800",
+                                "-H", "User-Agent: AutoUtalk", "-o", &zip.to_string_lossy(), murl])
+                            .spawn();
+                        let mut child = match child {
+                            Ok(c) => c,
+                            Err(e) => { upd_set(|s| { s.busy = false; s.error = format!("启动下载失败: {e}"); s.stage = "失败".into(); }); return; }
+                        };
+                        loop {
+                            if let Ok(Some(_)) = child.try_wait() { break; }
+                            std::thread::sleep(std::time::Duration::from_millis(400));
+                            let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+                            upd_set(|s| {
+                                s.got = got;
+                                s.pct = if total > 0 { (got as f64 / total as f64 * 100.0).min(100.0) } else { 0.0 };
+                                s.stage = if total > 0 {
+                                    format!("{} · 正在下载 {:.1} / {:.1} MB（{:.0}%）", mname, mb(got), mb(total), s.pct)
+                                } else {
+                                    format!("{} · 正在下载 {:.1} MB", mname, mb(got))
+                                };
+                            });
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(400));
-                        let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
-                        if got != last { last = got; }
-                        upd_set(|s| {
-                            s.got = got;
-                            s.pct = if total > 0 { (got as f64 / total as f64 * 100.0).min(100.0) } else { 0.0 };
-                            s.stage = if total > 0 {
-                                format!("正在下载 {:.1} / {:.1} MB（{:.0}%）", mb(got), mb(total), s.pct)
-                            } else {
-                                format!("正在下载 {:.1} MB", mb(got))
-                            };
-                        });
+                        size = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+                        if size >= 1_000_000 { from = mname.clone(); break; }
+                        size = 0;
                     }
-                    let size = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
                     if size < 1_000_000 {
-                        upd_set(|s| { s.busy = false; s.error = format!("下载到的文件只有 {} 字节，不像安装包（检查网络/代理）", size); s.stage = "失败".into(); });
+                        upd_set(|s| { s.busy = false; s.error = "所有下载源都失败了（网络中断或被墙/代理拦截）".into(); s.stage = "失败".into(); });
                         return;
                     }
                     // 2) 解压到独立 staging（zip 是 dist 内容，可能无顶层目录）
-                    upd_set(|s| { s.stage = format!("下载完成（{:.1} MB），正在校验…", mb(size)); s.pct = 100.0; });
+                    upd_set(|s| { s.stage = format!("已从 {} 下载完成（{:.1} MB），正在校验…", from, mb(size)); s.pct = 100.0; });
                     let stage_dir = upd.join(format!("{}-{}", tag2, std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)));
                     let _ = std::fs::remove_dir_all(&stage_dir);
