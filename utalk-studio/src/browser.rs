@@ -5,6 +5,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::net::TcpListener;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
@@ -96,6 +97,17 @@ pub fn default_browser_exe() -> Option<String> {
 
 fn b64url(b: &[u8]) -> String { base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b) }
 
+/// 起浏览器：直接 spawn（独立 profile，窗口与 Studio 无父子依赖）。
+/// 注：在受限令牌/沙盒里跑 Studio 时 Chromium 渲染进程会起不来（窗口在、页面空白），
+/// 这是运行环境限制（同一份 exe 在交互桌面下正常）；正常双击启动不受影响。
+fn spawn_browser(exe: &str, args: &[String], _dir: &Path) -> Result<(), String> {
+    Command::new(exe).args(args)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动内置浏览器失败({exe}): {e}"))
+}
+
 /// 内置浏览器：以 app 模式开一个无地址栏的 Edge 窗口，指向 Utalk。
 /// 用户在这个窗口里登录、选课、选课时，应用通过它的 CDP /json/list 读出当前 URL，
 /// 从而自动识别课程/课时（URL 里带 course-v1:… 与 cid=…）。
@@ -117,7 +129,7 @@ pub fn open_shell(env_dir: &Path, url: &str) -> Result<u16, String> {
             "这台电脑上没找到 Chromium 内核浏览器（Edge / Chrome / Brave / Vivaldi）。默认浏览器是 Firefox 也用不了 app 模式。请装一个 Edge 或 Chrome，或把默认浏览器设为它们。当前解析到：{exe}"
         ));
     }
-    let args = vec![
+    let mut args = vec![
         format!("--app={url}"),
         format!("--remote-debugging-port={port}"),
         format!("--user-data-dir={}", env_dir.join(".browser").to_string_lossy()),
@@ -131,10 +143,15 @@ pub fn open_shell(env_dir: &Path, url: &str) -> Result<u16, String> {
         "--autoplay-policy=no-user-gesture-required".into(),
         "--disable-notifications".into(),
     ];
-    Command::new(&exe).args(&args)
-        .stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("启动内置浏览器失败({exe}): {e}"))?;
+    // 排障开关：设了 UTALK_SHELL_LOG=<文件路径> 就让浏览器把日志写到那里（平常不写）
+    if let Ok(lp) = std::env::var("UTALK_SHELL_LOG") {
+        if !lp.is_empty() {
+            args.push("--enable-logging".into());
+            args.push("--v=1".into());
+            args.push(format!("--log-file={lp}"));
+        }
+    }
+    spawn_browser(&exe, &args, env_dir)?;
     // 等端口起来，最多 12 秒
     for _ in 0..40 {
         if let Ok(resp) = ureq::get(&format!("http://127.0.0.1:{port}/json/version")).timeout(Duration::from_millis(800)).call() {
@@ -164,6 +181,73 @@ pub fn shell_pages(port: u16) -> Vec<Value> {
         }
     }
     out
+}
+
+/// 浏览器级调试地址（现代 Edge/Chrome 的页面 target 直连不回包，必须走浏览器级 + attach）
+fn browser_ws(port: u16) -> Result<String, String> {
+    let ver = ureq::get(&format!("http://127.0.0.1:{port}/json/version"))
+        .timeout(Duration::from_secs(3)).call()
+        .map_err(|e| format!("内置浏览器没响应：{e}"))?
+        .into_string().map_err(|e| e.to_string())?;
+    serde_json::from_str::<Value>(&ver).ok()
+        .and_then(|v| v.get("webSocketDebuggerUrl").and_then(|s| s.as_str()).map(|s| s.to_string()))
+        .ok_or_else(|| "拿不到内置浏览器的调试地址".to_string())
+}
+
+/// 挑一个要操作的页面 target：优先课时页 / unipus 页面，其次任意 http 页面
+fn shell_target(port: u16) -> Option<String> {
+    let txt = ureq::get(&format!("http://127.0.0.1:{port}/json/list"))
+        .timeout(Duration::from_secs(3)).call().ok()?.into_string().ok()?;
+    let arr = match serde_json::from_str::<Value>(&txt) { Ok(Value::Array(a)) => a, _ => return None };
+    let mut best: Option<(i32, String)> = None;
+    for t in arr {
+        if t.get("type").and_then(|x| x.as_str()) != Some("page") { continue; }
+        let url = t.get("url").and_then(|x| x.as_str()).unwrap_or("");
+        if url.starts_with("devtools") || url.starts_with("chrome-extension") { continue; }
+        let id = t.get("id").and_then(|x| x.as_str()).unwrap_or("");
+        if id.is_empty() { continue; }
+        let score = if url.contains("courseware/") { 3 } else if url.contains("unipus") { 2 } else if url.starts_with("http") { 1 } else { 0 };
+        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) { best = Some((score, id.to_string())); }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// 地址栏「前往」：把用户输入的地址补成完整 URL；只放行 http/https
+pub fn normalize_nav_url(raw: &str) -> Result<String, String> {
+    let t = raw.trim();
+    if t.is_empty() { return Err("请输入网址".into()); }
+    let low = t.to_ascii_lowercase();
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("file:") {
+        return Err("只支持 http / https 网址".into());
+    }
+    let full = if low.starts_with("http://") || low.starts_with("https://") { t.to_string() } else { format!("https://{t}") };
+    if !full.to_ascii_lowercase().starts_with("https://") && !full.to_ascii_lowercase().starts_with("http://") {
+        return Err("只支持 http / https 网址".into());
+    }
+    Ok(full)
+}
+
+/// 在内置浏览器窗口里导航当前页面（内置窗口是 --app 模式，没有地址栏，靠应用界面输入地址）
+/// 返回导航后的目标 URL。
+pub fn shell_nav(port: u16, url: &str) -> Result<String, String> {
+    let target = normalize_nav_url(url)?;
+    let ws = browser_ws(port)?;
+    let tid = shell_target(port).ok_or_else(|| "内置浏览器里没有可操作的页面".to_string())?;
+    let mut cdp = Cdp::connect(&ws)?;
+    let att = cdp.call("Target.attachToTarget", json!({ "targetId": tid, "flatten": true }), None)?;
+    let sess = att.get("sessionId").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    if sess.is_empty() { return Err("附着到内置浏览器页面失败".into()); }
+    cdp.call("Page.navigate", json!({ "url": target }), Some(&sess))?;
+    Ok(target)
+}
+
+/// 在内置浏览器窗口里开一个新标签页（保留当前页面）
+pub fn shell_new_tab(port: u16, url: &str) -> Result<String, String> {
+    let target = normalize_nav_url(url)?;
+    let ws = browser_ws(port)?;
+    let mut cdp = Cdp::connect(&ws)?;
+    cdp.call("Target.createTarget", json!({ "url": target }), None)?;
+    Ok(target)
 }
 
 fn mint_jwt(open_id: &str) -> String {
@@ -307,7 +391,7 @@ pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result
         args.push(START_URL.into());
     }
     let mut child = Command::new(&exe).args(&args)
-        .stdout(Stdio::null()).stderr(Stdio::null())
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("启动浏览器失败({exe}): {e}"))?;
     println!("[login] browser pid={} cdp=127.0.0.1:{port}", child.id());

@@ -83,6 +83,13 @@ body.ready #tape,body.ready #flowAct{display:none}
 body.ready #flow{padding:10px 18px}
 body.ready .flow-top b::before{content:"✓ ";color:var(--ok)}
 body:not(.ready) #sumText,body:not(.ready) #flowSet{display:none}
+/* 内置浏览器地址行：窗口没地址栏，靠这行看/复制/改网址 */
+.addrrow{display:none;align-items:center;gap:6px;margin-top:10px;padding-top:9px;border-top:1px dashed var(--line);flex-wrap:wrap}
+body.ready .addrrow{margin-top:8px;padding-top:8px}
+.addrrow .k{white-space:nowrap}
+.addrrow input{flex:1 1 260px;min-width:0;font-family:var(--mono);font-size:12px;padding:5px 8px;border:1.5px solid var(--ink);background:#fff;color:var(--ink);border-radius:0}
+.addrrow button{padding:4px 9px;font-size:12px;flex:none}
+#addrMsg{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---- main ---- */
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(340px,420px) minmax(0,1fr);gap:20px;padding:18px 20px 22px}
@@ -211,6 +218,13 @@ body.plat-uc #ucFlow{display:block}
     <span class="flow-msg"><span id="shellName">内置浏览器未打开</span><span id="loginMsg"></span><span id="courseState"></span></span>
     <button class="ghost" id="shellBtn" onclick="openShell()" title="随时打开内置浏览器：登录、选课、换课都在这个窗口里。窗口已经开着时不会再开新的。">打开内置浏览器</button>
     <button class="ghost" id="flowSet" onclick="openSettings('tts')" title="改语音合成 / AI / 课程">调整设置</button>
+  </div>
+  <div class="addrrow" id="addrRow" title="内置浏览器是精简窗口（没有地址栏/标签栏），这里显示它当前打开的网址：可复制，也可粘贴新网址后点「前往」。">
+    <span class="k">内置浏览器地址</span>
+    <input id="shellAddr" spellcheck="false" autocomplete="off" placeholder="内置浏览器当前网址（可复制；粘贴新网址后回车前往）" onkeydown="if(event.key==='Enter'){event.preventDefault();goShellAddr()}">
+    <button class="ghost" onclick="copyShellAddr()" title="复制当前显示的网址">复制</button>
+    <button class="ghost" onclick="goShellAddr()" title="让内置浏览器打开输入框里的网址（Enter）">前往</button>
+    <span id="addrMsg" class="k"></span>
   </div>
   <ol class="tape" id="tape">
     <li id="fs1"><span class="n">STEP 01</span><b>打开内置浏览器</b><p>在弹出的窗口里登录 Utalk。滑块验证码要手动过一次。</p></li>
@@ -469,13 +483,38 @@ async function doLogin(){
   const d=await api('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
   if(d.busy)$('loginInfo').textContent='已打开浏览器，请登录后自动完成…';
 }
+function addrTip(t,color){
+  const m=$('addrMsg');if(!m)return;m.textContent=t;m.style.color=color||'#57504a';
+  clearTimeout(window.__addrTipT);if(t)window.__addrTipT=setTimeout(()=>{if($('addrMsg').textContent===t)$('addrMsg').textContent=''},3200);
+}
+async function copyShellAddr(){
+  const a=$('shellAddr');const u=(a&&a.value||'').trim();
+  if(!u){addrTip('没有可复制的网址','#b02a15');return}
+  let ok=false;
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(u);ok=true}}catch(e){}
+  if(!ok){try{a.focus();a.select();document.execCommand('copy');a.setSelectionRange(u.length,u.length);ok=true}catch(e){}}
+  addrTip(ok?'已复制到剪贴板':'复制失败，请手动选中复制',ok?'#1f6b46':'#b02a15');
+}
+async function goShellAddr(newTab){
+  if(!curEnv())return;
+  if(!S.shellOpen){addrTip('先点「打开内置浏览器」','#b02a15');return}
+  const a=$('shellAddr');const u=(a&&a.value||'').trim();
+  if(!u){addrTip('先输入网址','#b02a15');return}
+  addrTip('正在打开…','#57504a');
+  const r=await api('/api/shell/nav',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u,newTab:!!newTab})});
+  if(r.ok){addrTip((newTab?'已在新标签打开':'已打开'),'#1f6b46');if(!newTab){a.value=r.url||u;lastShellUrl='';}setTimeout(()=>shellPoll(),600)}
+  else addrTip(r.error||'打开失败','#b02a15');
+}
 async function shellPoll(){
   if(!curEnv()||plat()==='uc')return;
   try{
     const s=await api('/api/shell?env='+curEnv());
     S.shellOpen=!!s.open;
-    if(!s.open){$('shellName').textContent='内置浏览器未打开';paintFlow();return}
+    if(!s.open){$('shellName').textContent='内置浏览器未打开';$('addrRow').style.display='none';paintFlow();return}
     const u=s.url||'';
+    const addr=$('shellAddr');
+    if(addr&&document.activeElement!==addr&&addr.value!==u)addr.value=u;
+    $('addrRow').style.display='flex';
     if(u.includes('courseware/')) $('shellName').textContent='内置浏览器：课时页 · '+(s.courseId||'')+(s.classId?' / '+s.classId:'');
     else if(u.includes('utalk')) $('shellName').textContent='内置浏览器：Utalk 首页 / 课程页';
     else if(u) $('shellName').textContent='内置浏览器：'+u.slice(0,80);
