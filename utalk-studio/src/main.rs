@@ -351,6 +351,19 @@ fn main() {
                     Err(e) => err_resp(req, 400, &e),
                 }
             }
+            // 内置浏览器没有地址栏：应用界面把当前网址显示出来，并允许改地址「前往」/ 复制
+            (Method::Post, "/api/shell/nav") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先打开内置浏览器"); continue; } };
+                let url = s(&v, "url");
+                let new_tab = v.get("newTab").and_then(|x| x.as_bool()).unwrap_or(false);
+                let r = if new_tab { browser::shell_new_tab(port, &url) } else { browser::shell_nav(port, &url) };
+                match r {
+                    Ok(u) => json_resp(req, json!({ "ok": true, "url": u })),
+                    Err(e) => err_resp(req, 400, &e),
+                }
+            }
             (Method::Get, "/api/shell") => {
                 let env = query.get("env").cloned().unwrap_or_default();
                 let port = shell_port(&env);
