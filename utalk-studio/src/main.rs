@@ -291,7 +291,9 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 let ck = store::cookies(&dir);
                 let open_id = ck.get("openId").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let user_id = ck.get("userId").cloned().unwrap_or(Value::Null);
-                json_resp(req, json!({ "ok": true, "logged": ok, "expire": exp, "busy": busy, "msg": msg, "openId": open_id, "userId": user_id }));
+                // 是否已抓过 Utalk 自己的会话（切课程页链接要用）；没有时界面提示点「抓取登录态」
+                let has_utalk = ck.pointer("/utalk.unipus.cn/UTalkSession").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+                json_resp(req, json!({ "ok": true, "logged": ok, "expire": exp, "busy": busy, "msg": msg, "openId": open_id, "userId": user_id, "utalk": has_utalk }));
             }
             (Method::Post, "/api/run") => {
                 let v = body_of(&mut req);
@@ -475,7 +477,16 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 let tut = course::query_num(&input, "tutorialId=");
                 if cid.is_empty() && !tut.is_empty() {
                     let curr = course::query_num(&input, "curriculaId=");
-                    match course::resolve_utalk(&dir, &tut, &curr, &class_id) {
+                    let mut res = course::resolve_utalk(&dir, &tut, &curr, &class_id);
+                    if res.is_err() {
+                        // 内置浏览器开着就顺手从它抓一次登录态（用户刚在窗口里登录过，不必手动点「抓取登录态」）
+                        if let Some(p) = shell_port(&env) {
+                            if browser::harvest(&dir, p).is_ok() {
+                                res = course::resolve_utalk(&dir, &tut, &curr, &class_id);
+                            }
+                        }
+                    }
+                    match res {
                         Ok((c, _n)) => { cid = c; }
                         Err(e) => { err_resp(req, 400, &e); return; }
                     }

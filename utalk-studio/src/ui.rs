@@ -215,8 +215,9 @@ body.plat-uc #ucFlow{display:block}
     <span class="k" id="flowK">开始之前</span>
     <b id="flowTitle">正在检查环境…</b>
     <span id="sumText"></span>
-    <span class="flow-msg"><span id="shellName">内置浏览器未打开</span><span id="loginMsg"></span><span id="courseState"></span></span>
+    <span class="flow-msg"><span id="needHarvest" style="color:#a97a09"></span><span id="shellName">内置浏览器未打开</span><span id="loginMsg"></span><span id="courseState"></span></span>
     <button class="ghost" id="shellBtn" onclick="openShell()" title="随时打开内置浏览器：登录、选课、换课都在这个窗口里。窗口已经开着时不会再开新的。">打开内置浏览器</button>
+    <button class="ghost" id="harvestBtn" onclick="harvestShell()" title="把内置浏览器里当前登录的 cookie 存进这个账号（含 Utalk 的 UTalkSession）。换号、重新登录、或提示缺少登录会话时点一下——这个按钮一直都在，任何时候都能点。">抓取登录态</button>
     <button class="ghost" id="flowSet" onclick="openSettings('tts')" title="改语音合成 / AI / 课程">调整设置</button>
   </div>
   <div class="addrrow" id="addrRow" title="内置浏览器是精简窗口（没有地址栏/标签栏），这里显示它当前打开的网址：可复制，也可粘贴新网址后点「前往」。">
@@ -383,11 +384,12 @@ body.plat-uc #ucFlow{display:block}
     <div class="pane2" id="tab-course">
       <div class="row"><label>当前课程</label><span id="courseName" style="font-weight:700">—</span></div>
       <div class="row"><label>课程链接</label><input id="courseUrl" placeholder="粘贴课程/课时链接（浏览器地址栏整条）" title="在内置浏览器里打开目标课程的任意一个课时，把地址栏整条链接粘到这里。"></div>
-      <div class="row"><label></label><button class="btn btn-sm" onclick="setCourse()">切换课程</button><span class="k" id="courseMsg"></span></div>
+      <div class="row"><label></label><button class="btn btn-sm" onclick="setCourse()">切换课程</button><button class="btn btn-sm alt" onclick="harvestShell()" title="把内置浏览器里当前登录的 cookie 存进这个账号（含 Utalk 的 UTalkSession）。刚在窗口里登录 / 换号 / 提示缺少登录会话时点一下。">抓取登录态</button><span class="k" id="courseMsg"></span></div>
       <div class="hint" id="courseInfo">—</div>
       <div class="hint">
-        <b>怎么换课：</b>在内置浏览器里打开目标课程的任意一个课时，程序会自动识别并切换，不用粘链接。<br>
-        手动切换时链接里要同时有 <code>course-v1:…</code> 和 <code>cid=…</code>；只给其中一段会沿用另一段的旧值。<br>
+        <b>怎么换课：</b>在内置浏览器里打开目标课程的任意一个课时，或 Utalk 的课程页（地址含 <code>tutorialId=…</code>），程序会自动识别并切换，不用粘链接。<br>
+        手动切换可以粘整条 <b>课程页链接</b>（<code>utalk.unipus.cn/page/showCourse.html?tutorialId=293&amp;classId=…</code>）或 <b>课时链接</b>（<code>…pc.html?cid=…#/course-v1:…/courseware/…</code>）。<br>
+        粘贴课程页链接若提示「没有 UTalkSession」：点上面的「抓取登录态」（内置浏览器开着时会自动抓一次），再粘一次即可。<br>
         提交时若报「没有权限」，说明 <code>cid</code> 不是你这个账号在该课程的班级 —— 在 <code>utalk.unipus.cn</code> 首页点课程卡片，地址里的 <code>classId</code> 才是对的。
       </div>
     </div>
@@ -396,7 +398,7 @@ body.plat-uc #ucFlow{display:block}
 
 <script>
 let envs=[],units=[],sel='',curUnit='',curGid='',since=0,groupsIndex={};
-const S={logged:false,busy:false,expire:0,courseId:'',courseName:'',shellOpen:false,tts:'',ai:''};
+const S={logged:false,busy:false,expire:0,courseId:'',courseName:'',shellOpen:false,tts:'',ai:'',utalk:false};
 const $=id=>document.getElementById(id);
 // 所有接口调用都带超时，且失败时返回 {ok:false,error} 而不是抛异常——
 // 这样按钮/状态文字不会永远停在「读取目录…」这种中间态。
@@ -435,6 +437,8 @@ function paintFlow(){
   const left=[S.logged||S.shellOpen,S.logged,!!S.courseId].filter(d=>!d).length;
   $('flowTitle').textContent=ready?'可以开跑了':('还差 '+left+' 步就能开跑');
   $('flowK').textContent=ready?'已就绪':'开始之前';
+  // 已登录但 cookies.json 里没有 Utalk 会话（旧版本抓的登录态）→ 提示点顶部常驻的「抓取登录态」
+  const nh=$('needHarvest');if(nh)nh.textContent=(plat()==='utalk'&&S.logged&&!S.utalk)?'还没抓取 Utalk 会话（切课程页链接要用）：点上面「抓取登录态」':'';
   $('sumText').textContent=ready?('已登录'+(S.expire?('（到期 '+new Date(S.expire*1000).toLocaleDateString()+'）'):'')+' · '+(S.courseName||S.courseId)+(S.tts?(' · '+S.tts):'')+(S.ai?(' · '+S.ai):'')):'';
   const b=$('flowBtn'),alt=$('flowAlt'),tip=$('flowTip');
   if(!S.logged&&!S.shellOpen){
@@ -488,7 +492,7 @@ async function harvestShell(){
   const r=await api('/api/shell/harvest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
   $('loginMsg').style.color=r.ok?'#1f6b46':'#b02a15';
   $('loginMsg').textContent=r.ok?(r.msg||'已抓取'):(r.error||'抓取失败');
-  if(r.ok){refresh(true);courseLoad()}
+  if(r.ok){lastShellCourse='';refresh(true);courseLoad();setTimeout(()=>shellPoll(),400)}
 }
 async function doLogin(){
   const d=await api('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
@@ -531,18 +535,14 @@ async function shellPoll(){
     else if(s.tutorialId) $('shellName').textContent='内置浏览器：课程页 · tutorialId='+s.tutorialId+(s.classId?' / '+s.classId:'');
     else if(u.includes('utalk')) $('shellName').textContent='内置浏览器：Utalk 首页 / 课程页';
     else if(u) $('shellName').textContent='内置浏览器：'+u.slice(0,80);
-    // 检测到课程变了就自动切（不用再手动粘链接）；同一 URL 只尝试一次，避免失败刷屏
+    // 检测到课程变了就自动切（不用再手动粘链接）；按「课程签名」去重，同一门课只试一次，失败也不再刷屏（抓取登录态后会重置重试）
     const sig=s.courseId||(s.tutorialId?'t'+s.tutorialId:'');
-    if(sig && s.url!==lastShellUrl){
-      lastShellUrl=s.url; lastShellCourse=sig;
-      const c=await api('/api/course?env='+curEnv());
-      const need=s.courseId ? c.courseId!==s.courseId : (c.classId!==s.classId);
-      if(need){
-        courseMsg(s.tutorialId?'检测到课程页，正在解析课程目录…':'检测到新课程，正在切换…');
-        const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})},45000);
-        if(r.ok){courseMsg('已自动切换 · '+r.units+' 个单元');courseLoad();refresh(true)}
-        else{courseMsg(r.error||'自动切换失败')}
-      }
+    if(sig && sig!==lastShellCourse){
+      lastShellCourse=sig; lastShellUrl=s.url;
+      courseMsg(s.tutorialId?'检测到课程页，正在解析课程目录…':'检测到新课程，正在切换…');
+      const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})},45000);
+      if(r.ok){courseMsg('已识别 · '+(r.name||r.courseId||'')+'（'+r.units+' 个单元）');courseLoad();refresh(true)}
+      else{courseMsg(r.error||'自动切换失败')}
     }
     paintFlow();
   }catch(e){}
@@ -733,7 +733,7 @@ async function saveTTS(){
 async function refresh(reset){
   if(!curEnv()||plat()==='uc')return;
   const st=await api('/api/login/status?env='+curEnv());
-  S.logged=!!st.logged;S.busy=!!st.busy;S.expire=st.expire||0;
+  S.logged=!!st.logged;S.busy=!!st.busy;S.expire=st.expire||0;S.utalk=!!st.utalk;
   $('loginInfo').textContent=S.logged?('已登录'+(S.expire?(' · 到期 '+new Date(S.expire*1000).toLocaleDateString()):'')):(S.busy?('等待登录… '+(st.msg||'')):(st.msg||'未登录'));
   if(reset){const g=await api('/api/groups?env='+curEnv());units=g.units||[];render();const h=await api('/api/history?env='+curEnv());renderHist(h.rows||[]);since=0}
   const l=await api('/api/log?env='+curEnv()+'&since='+since);

@@ -74,7 +74,7 @@ pub fn resolve_utalk(env: &Path, tutorial_id: &str, curricula_id: &str, class_id
     let ck = super::store::cookies(env);
     let cookie = super::store::cookie_header(&ck);
     if ck.pointer("/utalk.unipus.cn/UTalkSession").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
-        return Err("课程页链接需要 Utalk 的登录会话（cookies.json 里没有 UTalkSession）：请点『打开内置浏览器』→ 在窗口里登录一次 → 点『已登录，抓取登录态』，然后再粘贴这个链接".into());
+        return Err("课程页链接需要 Utalk 的登录会话（cookies.json 里没有 UTalkSession）：请点顶部『打开内置浏览器』→ 在窗口里登录一次 → 回主界面点常驻的『抓取登录态』，然后再粘贴这个链接".into());
     }
     let body = json!({ "tutorialId": tutorial_id, "curriculaId": curricula_id, "classId": class_id }).to_string();
     let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -101,7 +101,7 @@ pub fn resolve_utalk(env: &Path, tutorial_id: &str, curricula_id: &str, class_id
     if code != 0 {
         let msg = v.get("msg").and_then(|m| m.as_str()).unwrap_or("");
         if code == 11101 || msg.contains("未登录") {
-            return Err("Utalk 登录会话已过期（用户未登录）。请点『打开内置浏览器』在窗口里重新登录，再点『已登录，抓取登录态』后重试".into());
+            return Err("Utalk 登录会话已过期（用户未登录）。请点顶部『打开内置浏览器』在窗口里重新登录，再点『抓取登录态』后重试".into());
         }
         return Err(format!("读取 Utalk 课程信息失败（code={code} {msg}）"));
     }

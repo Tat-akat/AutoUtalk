@@ -50,6 +50,13 @@
 
 ## 更新日志
 
+### v1.15.4
+
+- **「抓取登录态」按钮不再被藏起来**：以前登录成功 + 有课程时，向导区整块收起（`body.ready #flowAct{display:none}`），「已登录，抓取登录态」按钮就消失了——想重新抓一次 cookie（比如要补 Utalk 的 `UTalkSession`）却没地方点。现在顶部**常驻**「打开内置浏览器 / 抓取登录态」两个按钮，任何时候都能点；设置抽屉的「课程」页里也放了一个
+- **自动补抓**：粘贴 `showCourse.html?tutorialId=…` 课程页链接时，若 `cookies.json` 里没有 `UTalkSession` 而内置浏览器正开着，会在后台自动抓一次登录态再解析，不必先手动点
+- **提示更明确**：已登录但没抓过 Utalk 会话时，顶栏显示黄色提示「还没抓取 Utalk 会话：点上面『抓取登录态』」；`/api/login/status` 增加 `utalk` 字段
+- **不再反复弹同一条切换错误**：内置浏览器翻到课程页后的自动切课按「课程签名」去重（同一门课只试一次，失败不刷屏；点过「抓取登录态」后会重试一次）
+
 ### v1.15.3
 
 - **修好「粘 Utalk 课程页链接切换课程，名字和任务列表都没变」**：`utalk.unipus.cn/page/showCourse.html?tutorialId=293&classId=1059182&curriculaId=357898` 这类地址里只有 `tutorialId` 没有 `course-v1:…`，旧代码只拿到 `classId`，然后默默沿用上一门课的 `courseId` 去拉目录，于是「切换成功」却还是旧课程（还是四级口语开口说）。现在会用 Utalk 的 `/api/stu/tutorial/content` 把 `tutorialId` 换成真正的 `realTutorialId`（例如 `course-v1:Unipus+sxcet6speaking+2017_09` → 六级口语开口说），再抓它的目录
