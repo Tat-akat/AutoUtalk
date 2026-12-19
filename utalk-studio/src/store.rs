@@ -115,6 +115,34 @@ pub fn append_history(env: &Path, rows: &[Value]) {
     }
 }
 
+/// 结果文件 results/<gid>.json 里所有题的平均分（保留 1 位小数）；没题/没分返回 None。
+/// 用来给老版本写下的、score 为 null 的历史行补一个分（当时 run_report 的键是 scoreAvg，没认出来）。
+pub fn avg_score(env: &Path, gid: &str) -> Option<f64> {
+    let s = fs::read_to_string(env.join("results").join(format!("{gid}.json"))).ok()?;
+    let v: Value = serde_json::from_str(&s).ok()?;
+    let mut sum = 0.0f64;
+    let mut n = 0usize;
+    for r in v.get("results").and_then(|x| x.as_array())? {
+        if let Some(sc) = r.get("score").and_then(|x| x.as_f64()) { sum += sc; n += 1; }
+    }
+    if n == 0 { return None; }
+    Some(((sum / n as f64) * 10.0).round() / 10.0)
+}
+
+/// 历史行 + 给老版本漏记得分（score=null）的行用 results 平均分补上；纯文本/未作答的状态本身没有分，保持空
+pub fn history_filled(env: &Path) -> Vec<Value> {
+    let mut rows = history(env);
+    for r in rows.iter_mut() {
+        if r.get("score").map(|v| !v.is_null()).unwrap_or(false) { continue; }
+        let st = r.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if st.starts_with("pure-") || st == "needs-answer" || st == "dry" || st == "error" || st == "no-submit" { continue; }
+        if let Some(gid) = r.get("gid").and_then(|v| v.as_str()) {
+            if let Some(sc) = avg_score(env, gid) { r["score"] = json!(sc); }
+        }
+    }
+    rows
+}
+
 /// 把 run_report.json 的条目转成历史行（每次跑完调用）
 pub fn import_report(env: &Path) {
     let p = env.join("run_report.json");
@@ -127,7 +155,8 @@ pub fn import_report(env: &Path) {
                 "t": now(),
                 "gid": item.get("gid").cloned().unwrap_or(Value::Null),
                 "status": item.get("status").cloned().unwrap_or(Value::Null),
-                "score": item.get("score_avg").or_else(|| item.get("score")).cloned().unwrap_or(Value::Null),
+                // run_report.json 里是驼峰 scoreAvg（autorun 的 getProgress 返回）；老写法 score_avg / score 也认
+                "score": item.get("scoreAvg").or_else(|| item.get("score_avg")).or_else(|| item.get("score")).cloned().unwrap_or(Value::Null),
             }));
         }
     }
