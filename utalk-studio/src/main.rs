@@ -366,14 +366,14 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
             (Method::Get, "/api/history") => {
                 let env = query.get("env").cloned().unwrap_or_default();
                 let dir = store::dir_of(&utalk, &env);
-                let mut rows = store::history(&dir);
+                let mut rows = store::history_filled(&dir);
                 rows.reverse();
                 json_resp(req, json!({ "ok": true, "rows": rows }));
             }
             (Method::Get, "/api/groups") => {
                 let env = query.get("env").cloned().unwrap_or_default();
                 let dir = store::dir_of(&utalk, &env);
-                let hist = store::history(&dir);
+                let hist = store::history_filled(&dir);
                 let done: std::collections::HashMap<String, Value> = hist.iter()
                     .filter_map(|r| r.get("gid").and_then(|g| g.as_str()).map(|g| (g.to_string(), r.get("score").cloned().unwrap_or(Value::Null))))
                     .collect();

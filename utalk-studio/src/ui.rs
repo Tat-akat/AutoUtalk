@@ -853,8 +853,15 @@ function render(){
   $('progBar').style.width=total?(done/total*100)+'%':'0';
 }
 function pick(g,u){sel=g;curUnit=u;render();selInfo()}
+const HSTAT={passed:'通过','passed-with-wrong':'通过（有错题）','skipped-passed':'已完成·跳过','pure-marked':'纯文本·已标记完成','pure-skipped':'纯文本·已完成跳过','needs-answer':'待填答案',dry:'预演', 'no-submit':'未提交','submit-failed':'提交失败',error:'出错'};
+function histStatus(s){return HSTAT[s]||s||''}
 function renderHist(rows){
-  $('hist').innerHTML=rows.length?rows.map(r=>`<tr><td>${new Date((r.t||0)*1000).toLocaleString()}</td><td>${r.gid||''}</td><td>${r.status||''}</td><td class="n">${r.score??''}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">还没有记录。跑完一组这里会多一行。</td></tr>';
+  $('hist').innerHTML=rows.length?rows.map(r=>{
+    const st=HSTAT[r.status]||r.status||'';
+    const pure=String(r.status||'').startsWith('pure-');
+    const sc=(r.score==null||pure)?'—':r.score;
+    return `<tr><td>${new Date((r.t||0)*1000).toLocaleString()}</td><td>${r.gid||''}</td><td>${st}</td><td class="n">${sc}</td></tr>`;
+  }).join(''):'<tr><td colspan="4" class="empty">还没有记录。跑完一组这里会多一行。</td></tr>';
 }
 async function run(o){
   if(o.groups!==undefined&&!o.groups)return alert('先在左边点一个任务');
