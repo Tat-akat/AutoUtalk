@@ -436,10 +436,11 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 }
                 let pu = pick.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let (cid, class_id) = course::parse_url(&pu);
+                let tut = course::query_num(&pu, "tutorialId=");
                 json_resp(req, json!({
                     "ok": true, "open": !pages.is_empty(), "port": port,
                     "pages": pages, "url": pu, "title": pick.get("title").cloned().unwrap_or(Value::Null),
-                    "courseId": cid, "classId": class_id,
+                    "courseId": cid, "classId": class_id, "tutorialId": tut,
                 }));
             }
             (Method::Get, "/api/course") => {
@@ -467,13 +468,31 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                     class_id = input.trim().to_string();
                 }
                 if cid.is_empty() && class_id.is_empty() {
-                    err_resp(req, 400, "链接里没找到 course-v1:… 或 cid=…；请在浏览器里打开该课程的任意一个课时，再复制地址栏整条链接");
+                    err_resp(req, 400, "链接里没找到 course-v1:… / tutorialId=… / cid=…；请在浏览器里打开该课程的任意一个课时，再复制地址栏整条链接");
                     return;
                 }
-                if cid.is_empty() || class_id.is_empty() {
+                // Utalk 课程页链接（tutorialId=…&classId=…）：用 Utalk 的课程信息接口换出真正的 courseId
+                let tut = course::query_num(&input, "tutorialId=");
+                if cid.is_empty() && !tut.is_empty() {
+                    let curr = course::query_num(&input, "curriculaId=");
+                    match course::resolve_utalk(&dir, &tut, &curr, &class_id) {
+                        Ok((c, _n)) => { cid = c; }
+                        Err(e) => { err_resp(req, 400, &e); return; }
+                    }
+                }
+                if cid.is_empty() {
+                    // 只有 classId、没有课程 ID：不能默默沿用旧课程（那样会“切换成功”却还是旧目录、旧名字）
                     let (c0, k0) = course::course_of(&dir);
-                    if cid.is_empty() { cid = c0; }
-                    if class_id.is_empty() { class_id = k0; }
+                    if class_id.is_empty() { cid = c0; }
+                    else if class_id == k0 { cid = c0; }
+                    else {
+                        err_resp(req, 400, "这个链接里只有 classId，没有课程 ID（course-v1:…）。请在 Utalk 课程页（地址含 tutorialId=…）整条复制过来，或进入某个课时、复制播放器地址栏的链接");
+                        return;
+                    }
+                }
+                if class_id.is_empty() {
+                    let (_c0, k0) = course::course_of(&dir);
+                    class_id = k0;
                 }
                 match course::fetch(&dir, &cid, &class_id) {
                     Ok((units, name)) => {

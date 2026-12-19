@@ -56,6 +56,66 @@ pub fn parse_url(u: &str) -> (String, String) {
     (cid, class_id)
 }
 
+/// 从链接里取数字参数，例如 tutorialId=<REDACTED_TUTORIALID> / curriculaId=<REDACTED_CURRICULAID>
+pub fn query_num(u: &str, key: &str) -> String {
+    if let Some(i) = u.find(key) {
+        let rest = &u[i + key.len()..];
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        if end > 0 { return rest[..end].to_string(); }
+    }
+    String::new()
+}
+
+/// Utalk 的课程页链接（`utalk.unipus.cn/page/showCourse.html?tutorialId=<REDACTED_TUTORIALID>&classId=<REDACTED_CLASSID>&curriculaId=<REDACTED_CURRICULAID>`）
+/// 里没有 `course-v1:…` 课程 ID，只有 tutorialId。真正给 ucontent 用的课程 ID 要从 Utalk 的课程信息接口
+/// `/api/stu/tutorial/content` 的 `rs.realTutorialId` 取（页面里 `courseId = s.realTutorialId`）。
+/// 该接口认 Utalk 自己的会话 cookie（UTalkSession，登录时由 utalk.unipus.cn 种下，连同 .unipus.cn 的 jwt 一起发）。
+pub fn resolve_utalk(env: &Path, tutorial_id: &str, curricula_id: &str, class_id: &str) -> Result<(String, String), String> {
+    let ck = super::store::cookies(env);
+    let cookie = super::store::cookie_header(&ck);
+    if ck.pointer("/utalk.unipus.cn/UTalkSession").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
+        return Err("课程页链接需要 Utalk 的登录会话（cookies.json 里没有 UTalkSession）：请点『打开内置浏览器』→ 在窗口里登录一次 → 点『已登录，抓取登录态』，然后再粘贴这个链接".into());
+    }
+    let body = json!({ "tutorialId": tutorial_id, "curriculaId": curricula_id, "classId": class_id }).to_string();
+    let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    let resp = ureq::post("https://utalk.unipus.cn/api/stu/tutorial/content")
+        .timeout(Duration::from_secs(20))
+        .set("Cookie", &cookie)
+        .set("Content-Type", "application/json;charset=UTF-8")
+        .set("Accept", "application/json, text/javascript, */*; q=0.01")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .set("Origin", "https://utalk.unipus.cn")
+        .set("Referer", &format!("https://utalk.unipus.cn/page/showCourse.html?tutorialId={tutorial_id}&classId={class_id}&curriculaId={curricula_id}"))
+        .set("User-Agent", ua)
+        .send_string(&body);
+    let text = match resp {
+        Ok(r) => r.into_string().map_err(|e| e.to_string())?,
+        Err(ureq::Error::Status(code, r)) => {
+            let t = r.into_string().unwrap_or_default();
+            return Err(format!("Utalk 课程信息接口 HTTP {code}: {}", t.chars().take(100).collect::<String>()));
+        }
+        Err(e) => return Err(format!("Utalk 课程信息接口请求失败: {e}")),
+    };
+    let v: Value = serde_json::from_str(&text).map_err(|_| format!("Utalk 课程信息接口返回异常: {}", text.chars().take(100).collect::<String>()))?;
+    let code = v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+    if code != 0 {
+        let msg = v.get("msg").and_then(|m| m.as_str()).unwrap_or("");
+        if code == 11101 || msg.contains("未登录") {
+            return Err("Utalk 登录会话已过期（用户未登录）。请点『打开内置浏览器』在窗口里重新登录，再点『已登录，抓取登录态』后重试".into());
+        }
+        return Err(format!("读取 Utalk 课程信息失败（code={code} {msg}）"));
+    }
+    let rs = v.get("rs").cloned().unwrap_or(Value::Null);
+    // 实际结构：rs.tutorialContent.realTutorialId / tutorialName（页面里 courseId = s.realTutorialId）
+    let tc = rs.get("tutorialContent").unwrap_or(&rs);
+    let cid = tc.get("realTutorialId").or_else(|| rs.get("realTutorialId")).and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let name = tc.get("tutorialName").or_else(|| rs.get("tutorialName")).and_then(|s| s.as_str()).unwrap_or("").to_string();
+    if cid.is_empty() {
+        return Err(format!("Utalk 没给出该课程的 courseId（realTutorialId 为空）。tutorialId={tutorial_id} classId={class_id}"));
+    }
+    Ok((cid, name))
+}
+
 /// (Cookie 头, X-CSRFTOKEN, X-ANNOTATOR-AUTH-TOKEN)
 /// 注意：ucontent 的课程类接口（course_catalog / group / content / submit）只认 X-ANNOTATOR-AUTH-TOKEN
 /// （SPA 里的 localStorage.jwtToke，本地自签 HS256；我们存成 cookies.json 顶层的 jwtToke）。

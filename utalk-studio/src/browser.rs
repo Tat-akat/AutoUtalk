@@ -577,6 +577,10 @@ fn persist(env_dir: &Path, flat: &mut serde_json::Map<String, Value>) -> Result<
             "SSOExpireTime": get(flat, "SSOExpireTime"),
             "AFsyuFERGolRTTwfegrggT": get(flat, "AFsyuFERGolRTTwfegrggT"),
         },
+        // Utalk 课程页链接要用的会话（/api/stu/tutorial/content 认这个 cookie）
+        "utalk.unipus.cn": {
+            "UTalkSession": get(flat, "UTalkSession"),
+        },
         "jwtToke": mint_jwt(&open_id),
         "openId": open_id,
         "userId": if user_id > 0 { json!(user_id) } else { Value::Null },
