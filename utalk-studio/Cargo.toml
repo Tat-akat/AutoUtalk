@@ -1,6 +1,6 @@
 [package]
 name = "utalk-studio"
-version = "1.15.3"
+version = "1.15.4"
 edition = "2021"
 description = "AutoUtalk Studio: Utalk speaking-course automation console (Rust, single exe)"
 
