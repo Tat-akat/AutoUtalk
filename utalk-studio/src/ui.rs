@@ -528,14 +528,17 @@ async function shellPoll(){
     if(addr&&document.activeElement!==addr&&addr.value!==u)addr.value=u;
     $('addrRow').style.display='flex';
     if(u.includes('courseware/')) $('shellName').textContent='内置浏览器：课时页 · '+(s.courseId||'')+(s.classId?' / '+s.classId:'');
+    else if(s.tutorialId) $('shellName').textContent='内置浏览器：课程页 · tutorialId='+s.tutorialId+(s.classId?' / '+s.classId:'');
     else if(u.includes('utalk')) $('shellName').textContent='内置浏览器：Utalk 首页 / 课程页';
     else if(u) $('shellName').textContent='内置浏览器：'+u.slice(0,80);
     // 检测到课程变了就自动切（不用再手动粘链接）；同一 URL 只尝试一次，避免失败刷屏
-    if(s.courseId && s.courseId!==lastShellCourse && s.url!==lastShellUrl){
-      lastShellUrl=s.url; lastShellCourse=s.courseId;
+    const sig=s.courseId||(s.tutorialId?'t'+s.tutorialId:'');
+    if(sig && s.url!==lastShellUrl){
+      lastShellUrl=s.url; lastShellCourse=sig;
       const c=await api('/api/course?env='+curEnv());
-      if(c.courseId!==s.courseId){
-        courseMsg('检测到新课程，正在切换…');
+      const need=s.courseId ? c.courseId!==s.courseId : (c.classId!==s.classId);
+      if(need){
+        courseMsg(s.tutorialId?'检测到课程页，正在解析课程目录…':'检测到新课程，正在切换…');
         const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})},45000);
         if(r.ok){courseMsg('已自动切换 · '+r.units+' 个单元');courseLoad();refresh(true)}
         else{courseMsg(r.error||'自动切换失败')}

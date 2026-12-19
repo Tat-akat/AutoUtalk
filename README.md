@@ -50,6 +50,13 @@
 
 ## 更新日志
 
+### v1.15.3
+
+- **修好「粘 Utalk 课程页链接切换课程，名字和任务列表都没变」**：`utalk.unipus.cn/page/showCourse.html?tutorialId=293&classId=1059182&curriculaId=357898` 这类地址里只有 `tutorialId` 没有 `course-v1:…`，旧代码只拿到 `classId`，然后默默沿用上一门课的 `courseId` 去拉目录，于是「切换成功」却还是旧课程（还是四级口语开口说）。现在会用 Utalk 的 `/api/stu/tutorial/content` 把 `tutorialId` 换成真正的 `realTutorialId`（例如 `course-v1:Unipus+sxcet6speaking+2017_09` → 六级口语开口说），再抓它的目录
+- **抓取登录态时一并保存 Utalk 会话**：`cookies.json` 新增 `utalk.unipus.cn` 组（`UTalkSession` / `source` / `role`），上面那个解析接口靠它认人；之前只存了 `.unipus.cn` 的 SSO cookie，所以旧环境会在报错里提示「请先打开内置浏览器 → 已登录，抓取登录态」再粘一次链接
+- **链接里只有 classId 时不再默默沿用旧课**：当粘贴的地址既没有 `course-v1:` 也没有 `tutorialId=`、且 classId 与当前班不同，会直接报错说明该粘哪种链接
+- **内置浏览器里翻到 Utalk 课程页会自动切课**：地址含 `tutorialId=` 时状态栏显示「课程页 · tutorialId=… / classId」，并自动解析目录（不必把链接复制出来）
+
 ### v1.15.2
 
 - **修好「一直卡在读取目录」**：后台 HTTP 服务原来是单线程串行处理所有请求，只要抓课程目录、拉日志、轮询状态里有一个慢（上游抖动、DNS 慢、连接挂住 30 秒），整个界面（包括轮询、按钮、任务列表）全部排队等它，看起来就是永远停在「读取目录…」。现在每个请求独立线程处理，互不阻塞；超过 2.5 秒的慢请求会记到 `utalk\studio-slow.log`（时间、路径、耗时）便于追查
