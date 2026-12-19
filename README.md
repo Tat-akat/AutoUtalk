@@ -50,6 +50,18 @@
 
 ## 更新日志
 
+### v1.17.0
+
+- **新平台：Utalk v2（新版）** —— 顶栏平台下拉变成三选：`Utalk 口语课` / `Utalk v2（新版）` / `U校园 视听说`；「打开内置浏览器」按所选平台打对应的登录地址（v2 → `https://utalk.unipus.cn/v2/pc`，U校园 → ucloud 登录页）
+- **适配 Utalk v2（utalk.unipus.cn/v2/pc）**
+  - 登录 / 抓登录态：内置浏览器打开 v2 登录页走 SSO 登录；抓取时检测到 v2 会把 `ticket` 换成 24 小时有效的 `v2UserToken`（外加角色 id）存进 `cookies.json`，v2 没有 ucontent 的 `csrftoken` 也能用（`/api/login/status` 增加 `v2` / `plat`）
+  - 课程链接解析：粘贴 v2 的 `/v2/pc/tm/s/classCourse/taskView/<assignmentId>/2` 或 `/course-detail/course-v1:…/<assignmentId>/2`（或任何带 `assignmentId` 的链接），自动经 jgy 接口查课程 + enroll 拿到 `instanceId`（ucontent 用的 `course-v1:6aa56b5c2001e99+xyqjky2020+2020_09` 这种），再拉 v2 目录（`/course/api/course/<cid>/default/?with_strategy=1`），并把目录里「容器 group → 子 group」展开成可跑的任务组；也接受直接贴带 `course-v1:` 的 v2 链接
+  - 跑课：v2 环境自动给 autorun 注入 `UTALK_APPID=6`；`utalk_api` 支持 `appid` 头与空 `X-CSRFTOKEN`；v2 的 group / summary / content / submit / progress 接口与 v1 同 schema，`--force` 与进度跳过都照常
+  - 跑前校验 / 登录状态：v2 环境认 `utalk.unipus.cn.ticket` 或 `v2UserToken`，不再要求 ucontent 的 `csrftoken`
+  - 其它：`POST /api/plat` 切换平台；`/api/shell` 返回 `assignmentId` / `plat`；U校园面板新增「打开内置浏览器」「抓取登录态」按钮
+- **修：填空题朗读文本** —— `SentencesToReadPc`（scoopforsentencesrecord_course）的题面 html 里是 `____1____ (中文提示)`，原来直接拿去合成，评测完整度必低（v1/v2 都受影响）。现在优先用内容自带的 `texts`（填好空的完整句子），没有再退回 html。v2 实测 u0g515：67.5 → 90.8
+- **实测**（v2 账号 19927947444）：内置浏览器登录 → 抓登录态 → 贴 taskView 链接切课 → 目录 13 章 282 组 → Questions 100 / RolePlay 89 / IndividualPresentation 100 / SentencesToRead 90.8，提交后 `progress/v2` 均 state=1
+
 ### v1.16.2
 
 - **修：历史记录的「得分」列一直空着** —— `run_report.json` 里得分字段是驼峰 `scoreAvg`（autorun 的 `getProgress` 返回 `scoreAvg`），Studio 导入时只认 `score_avg` / `score`，于是每行都是 `score: null`。现在 `scoreAvg` 优先、老字段兜底；新跑完的组会正常记下服务端 `score_avg`（如 95.5 / 93）

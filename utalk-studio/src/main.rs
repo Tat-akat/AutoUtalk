@@ -316,7 +316,10 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 let user_id = ck.get("userId").cloned().unwrap_or(Value::Null);
                 // 是否已抓过 Utalk 自己的会话（切课程页链接要用）；没有时界面提示点「抓取登录态」
                 let has_utalk = ck.pointer("/utalk.unipus.cn/UTalkSession").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
-                json_resp(req, json!({ "ok": true, "logged": ok, "expire": exp, "busy": busy, "msg": msg, "openId": open_id, "userId": user_id, "utalk": has_utalk }));
+                // 新版（v2）：有 ticket 或 v2UserToken 就算抓过
+                let has_v2 = ck.pointer("/utalk.unipus.cn/ticket").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
+                    || ck.get("v2UserToken").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+                json_resp(req, json!({ "ok": true, "logged": ok, "expire": exp, "busy": busy, "msg": msg, "openId": open_id, "userId": user_id, "utalk": has_utalk, "v2": has_v2, "plat": course::plat_of(&dir) }));
             }
             (Method::Post, "/api/run") => {
                 let v = body_of(&mut req);
@@ -333,8 +336,14 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                     .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                     .map(|v| v.get("ucontent.unipus.cn").and_then(|d| d.get("csrftoken")).and_then(|s| s.as_str()).map(|s| !s.is_empty()).unwrap_or(false))
                     .unwrap_or(false);
-                if !has_csrf {
-                    err_resp(req, 400, "cookies.json 不完整（没有 ucontent.unipus.cn 的 csrftoken）—— 在内置浏览器里重新登录后点一次「已登录，抓取登录态」。");
+                // 新版（v2）登录没有 ucontent 的 csrftoken：有 ticket 或 v2UserToken 也放行
+                let has_v2 = std::fs::read_to_string(&ckf).ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .map(|v| v.pointer("/utalk.unipus.cn/ticket").and_then(|s| s.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
+                        || v.get("v2UserToken").and_then(|s| s.as_str()).map(|s| !s.is_empty()).unwrap_or(false))
+                    .unwrap_or(false);
+                if !has_csrf && !has_v2 {
+                    err_resp(req, 400, "cookies.json 不完整（没有 ucontent.unipus.cn 的 csrftoken）—— 在内置浏览器里重新登录后点一次「抓取登录态」。");
                     return;
                 }
                 let mut a: Vec<String> = Vec::new();
@@ -414,7 +423,14 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
                 if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
-                let url = if s(&v, "url").is_empty() { "https://utalk.unipus.cn".to_string() } else { s(&v, "url") };
+                // 未指定地址时按平台打开对应入口：老版 Utalk / Utalk v2（新版）/ U校园
+                let url = if s(&v, "url").is_empty() {
+                    match course::plat_of(&dir).as_str() {
+                        "utalk2" => "https://utalk.unipus.cn/v2/pc".to_string(),
+                        "uc" => "https://ucloud.unipus.cn/portal/sso/login".to_string(),
+                        _ => "https://utalk.unipus.cn".to_string(),
+                    }
+                } else { s(&v, "url") };
                 match browser::open_shell(&dir, &url) {
                     Ok(port) => { shell_set(&env, port); json_resp(req, json!({ "ok": true, "port": port })) }
                     Err(e) => err_resp(req, 400, &e),
@@ -462,11 +478,27 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 let pu = pick.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let (cid, class_id) = course::parse_url(&pu);
                 let tut = course::query_num(&pu, "tutorialId=");
+                let assign = course::assignment_id(&pu);
+                let dir = store::dir_of(&utalk, &env);
                 json_resp(req, json!({
                     "ok": true, "open": !pages.is_empty(), "port": port,
                     "pages": pages, "url": pu, "title": pick.get("title").cloned().unwrap_or(Value::Null),
-                    "courseId": cid, "classId": class_id, "tutorialId": tut,
+                    "courseId": cid, "classId": class_id, "tutorialId": tut, "assignmentId": assign,
+                    "plat": course::plat_of(&dir),
                 }));
+            }
+            // 切换当前账号的 Utalk 平台版本（utalk 老版 | utalk2 新版）
+            (Method::Post, "/api/plat") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let dir = store::dir_of(&utalk, &env);
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
+                let p = s(&v, "plat");
+                if p != "utalk" && p != "utalk2" { err_resp(req, 400, "plat 只能是 utalk 或 utalk2"); return; }
+                match course::set_plat(&dir, &p) {
+                    Ok(_) => json_resp(req, json!({ "ok": true, "plat": p })),
+                    Err(e) => err_resp(req, 400, &e.to_string()),
+                }
             }
             (Method::Get, "/api/course") => {
                 let env = query.get("env").cloned().unwrap_or_default();
@@ -478,6 +510,7 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                     "courseId": cid,
                     "classId": class_id,
                     "name": cfg.get("courseName").cloned().unwrap_or(Value::Null),
+                    "plat": course::plat_of(&dir),
                 }));
             }
             (Method::Post, "/api/course") => {                let v = body_of(&mut req);
@@ -492,8 +525,46 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 if class_id.is_empty() && input.trim().chars().all(|c| c.is_ascii_digit()) && !input.trim().is_empty() {
                     class_id = input.trim().to_string();
                 }
-                if cid.is_empty() && class_id.is_empty() {
+                if cid.is_empty() && class_id.is_empty() && course::assignment_id(&input).is_empty() && !course::is_v2_url(&input) {
                     err_resp(req, 400, "链接里没找到 course-v1:… / tutorialId=… / cid=…；请在浏览器里打开该课程的任意一个课时，再复制地址栏整条链接");
+                    return;
+                }
+                // 新版（Utalk v2）：链接来自 utalk.unipus.cn/v2/pc（taskView/<assignmentId>/…、course-detail/<cid>/<assignmentId>/…）
+                // 或 _utalk2_default 播放页（#/course-v1:…/courseware/…）
+                let v2 = s(&v, "plat") == "utalk2" || course::is_v2_url(&input) || course::plat_of(&dir) == "utalk2";
+                if v2 {
+                    let assign = course::assignment_id(&input);
+                    let direct = input.contains("_utalk2_default") && !cid.is_empty();
+                    let try_once = |dir: &std::path::Path| -> Result<(Vec<Value>, String, String), String> {
+                        if direct {
+                            let (u, n) = course::fetch_v2(dir, &cid, &class_id)?;
+                            return Ok((u, n, cid.clone()));
+                        }
+                        if !assign.is_empty() {
+                            let (c, _n0) = course::resolve_v2(dir, &assign)?;
+                            let (u, n) = course::fetch_v2(dir, &c, &class_id)?;
+                            return Ok((u, n, c));
+                        }
+                        if !cid.is_empty() {
+                            let (u, n) = course::fetch_v2(dir, &cid, &class_id)?;
+                            return Ok((u, n, cid.clone()));
+                        }
+                        Err("这是 Utalk v2（新版）的链接，但里面没有 course-v1:… 课程 ID 或 assignmentId（/taskView/<数字>）。请在内置浏览器里进到课程详情或课时页，再复制地址栏整条链接".to_string())
+                    };
+                    let mut r = try_once(&dir);
+                    if r.is_err() {
+                        if let Some(p) = shell_port(&env) {
+                            if browser::harvest(&dir, p).is_ok() { r = try_once(&dir); }
+                        }
+                    }
+                    match r {
+                        Ok((units, name, c)) => {
+                            let _ = course::set_plat(&dir, "utalk2");
+                            let _ = course::set_course(&dir, &c, &class_id, &name);
+                            json_resp(req, json!({ "ok": true, "courseId": c, "classId": class_id, "name": name, "units": units.len(), "plat": "utalk2" }));
+                        }
+                        Err(e) => err_resp(req, 400, &e),
+                    }
                     return;
                 }
                 // Utalk 课程页链接（tutorialId=…&classId=…）：用 Utalk 的课程信息接口换出真正的 courseId
@@ -864,6 +935,31 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                     if let Ok(mut m) = lb.lock() { m.retain(|x| x != &k2); }
                 });
                 json_resp(req, json!({ "ok": true, "busy": true, "msg": "已打开浏览器，请在里面登录 U校园（填了账号密码会自动登录）" }));
+            }
+            // 从已经开着的内置浏览器里抓 U校园 会话（登录在内置浏览器里完成后点一下）
+            (Method::Post, "/api/uc/harvest") => {
+                let v = body_of(&mut req);
+                let env = s(&v, "env");
+                let home = uc_home(&utalk, &env);
+                let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先点「打开内置浏览器」并在窗口里登录 U校园"); return; } };
+                let script = uc_root(&utalk).join("scripts").join("uc_login.mjs");
+                if !script.exists() { err_resp(req, 400, "找不到 uc_login.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); return; }
+                let mut cmd = std::process::Command::new(node_of(&utalk));
+                cmd.arg(&script).arg("--home").arg(&home).arg("--timeout").arg("20").arg("--attach").arg("--port").arg(port.to_string()).arg("--no-open")
+                    .current_dir(uc_root(&utalk));
+                match cmd.output() {
+                    Ok(o) => {
+                        let so = String::from_utf8_lossy(&o.stdout).to_string();
+                        let se = String::from_utf8_lossy(&o.stderr).to_string();
+                        if o.status.success() {
+                            let tail = so.lines().rev().find(|l| l.contains("账号：") || l.contains("会话已保存")).unwrap_or("登录完成").to_string();
+                            json_resp(req, json!({ "ok": true, "msg": tail }))
+                        } else {
+                            err_resp(req, 400, &format!("抓取失败：{}", se.lines().last().unwrap_or("浏览器里还没登录 U校园")));
+                        }
+                    }
+                    Err(e) => err_resp(req, 500, &format!("启动 node 失败：{e}")),
+                }
             }
             (Method::Get, "/api/uc/plan") => {
                 let env = query.get("env").cloned().unwrap_or_default();

@@ -215,8 +215,9 @@ body.plat-uc #ucFlow{display:block}
   </div>
   <div class="field">
     <span class="k" title="选平台：Utalk 口语课（原来的流程）或 U校园 视听说教程（新加的全自动做题）。两个平台共用同一套账号环境目录，登录态各存一份。">平台</span>
-    <select id="plat" onchange="setPlat(this.value)" title="Utalk 口语课：合成语音 → 评测 → 提交。&#10;U校园 视听说：先提交一次逼出公开答案 → 按答案重提 → 满分，再导出答案库。">
+    <select id="plat" onchange="setPlat(this.value)" title="Utalk 口语课（老版）：合成语音 → 评测 → 提交。&#10;Utalk v2（新版 utalk.unipus.cn/v2/pc）：同一个账号体系但课程页/目录/进度接口换了，登录后点抓取登录态再选课。&#10;U校园 视听说：先提交一次逼出公开答案 → 按答案重提 → 满分，再导出答案库。">
       <option value="utalk">Utalk 口语课</option>
+      <option value="utalk2">Utalk v2（新版）</option>
       <option value="uc">U校园 视听说</option>
     </select>
   </div>
@@ -315,6 +316,8 @@ body.plat-uc #ucFlow{display:block}
     <span class="k" title="登录密码。只用于本次自动填表登录，程序不会上传；留空则手动登录。">密码</span>
     <input id="ucPass" type="password" placeholder="密码（可留空）" title="只用于本次自动填表登录，保存在本机当前账号环境的 ucampus 目录里，不会上传。留空则手动登录。">
     <button class="btn btn-sm" id="ucLoginBtn" onclick="ucLogin()" title="打开一个只属于当前账号的浏览器窗口登录 U校园，登录完成后程序自动把 jwt + cookie 存进当前账号环境。">登录 U校园</button>
+    <button class="ghost" id="ucShellBtn" onclick="openShell()" title="用内置浏览器（带地址栏，可复制网址）打开 U校园登录页 ucloud.unipus.cn；在里面登录后点右边「抓取登录态」。">打开内置浏览器</button>
+    <button class="ghost" id="ucHarvestBtn" onclick="ucHarvest()" title="把内置浏览器里已经登录好的 U校园 会话（jwt + cookie）存进当前账号环境。">抓取登录态</button>
     <button class="ghost" id="ucPlanBtn" onclick="ucPlan(true)" title="重新拉一次课程目录和各组完成状态。跑完之后也建议点一次刷新。">拉取课程目录</button>
     <span class="k" id="ucTip"></span>
   </div>
@@ -423,6 +426,7 @@ body.plat-uc #ucFlow{display:block}
         <b>怎么换课：</b>在内置浏览器里打开目标课程的任意一个课时，或 Utalk 的课程页（地址含 <code>tutorialId=…</code>），程序会自动识别并切换，不用粘链接。<br>
         手动切换可以粘整条 <b>课程页链接</b>（<code>utalk.unipus.cn/page/showCourse.html?tutorialId=293&amp;classId=…</code>）或 <b>课时链接</b>（<code>…pc.html?cid=…#/course-v1:…/courseware/…</code>）。<br>
         粘贴课程页链接若提示「没有 UTalkSession」：点上面的「抓取登录态」（内置浏览器开着时会自动抓一次），再粘一次即可。<br>
+        <b>Utalk v2（新版）：</b>平台选 <code>utalk2</code> → 打开内置浏览器（进 <code>utalk.unipus.cn/v2/pc</code>）→ 登录 → 「抓取登录态」；换课可粘 v2 课程页 / 任务页链接（含 <code>/taskView/30060673/</code> 或 <code>/course-detail/course-v1:…/</code>），或在浏览器里进入任意一个课时让它自动识别。<br>
         提交时若报「没有权限」，说明 <code>cid</code> 不是你这个账号在该课程的班级 —— 在 <code>utalk.unipus.cn</code> 首页点课程卡片，地址里的 <code>classId</code> 才是对的。
       </div>
     </div>
@@ -431,7 +435,7 @@ body.plat-uc #ucFlow{display:block}
 
 <script>
 let envs=[],units=[],sel='',curUnit='',curGid='',since=0,groupsIndex={};
-const S={logged:false,busy:false,expire:0,courseId:'',courseName:'',shellOpen:false,tts:'',ai:'',utalk:false};
+const S={logged:false,busy:false,expire:0,courseId:'',courseName:'',shellOpen:false,tts:'',ai:'',utalk:false,v2:false};
 const $=id=>document.getElementById(id);
 // 所有接口调用都带超时，且失败时返回 {ok:false,error} 而不是抛异常——
 // 这样按钮/状态文字不会永远停在「读取目录…」这种中间态。
@@ -472,7 +476,12 @@ function paintFlow(){
   $('flowTitle').textContent=ready?'可以开跑了':('还差 '+left+' 步就能开跑');
   $('flowK').textContent=ready?'已就绪':'开始之前';
   // 已登录但 cookies.json 里没有 Utalk 会话（旧版本抓的登录态）→ 提示点顶部常驻的「抓取登录态」
-  const nh=$('needHarvest');if(nh)nh.textContent=(plat()==='utalk'&&S.logged&&!S.utalk)?'还没抓取 Utalk 会话（切课程页链接要用）：点上面「抓取登录态」':'';
+  const nh=$('needHarvest');
+  if(nh){
+    if(plat()==='uc')nh.textContent='';
+    else if(plat()==='utalk2')nh.textContent=(S.logged&&!S.v2)?'还没抓取 v2 登录会话（ticket / v2UserToken）：点上面「抓取登录态」':'';
+    else nh.textContent=(S.logged&&!S.utalk)?'还没抓取 Utalk 会话（切课程页链接要用）：点上面「抓取登录态」':'';
+  }
   $('sumText').textContent=ready?('已登录'+(S.expire?('（到期 '+new Date(S.expire*1000).toLocaleDateString()+'）'):'')+' · '+(S.courseName||S.courseId)+(S.tts?(' · '+S.tts):'')+(S.ai?(' · '+S.ai):'')):'';
   const b=$('flowBtn'),alt=$('flowAlt'),tip=$('flowTip');
   if(!S.logged&&!S.shellOpen){
@@ -515,9 +524,12 @@ async function courseLoad(){
   }catch(e){}
 }
 let lastShellUrl='', lastShellCourse='';
+// 三个平台各自的内置浏览器入口
+const SHELL_URLS={utalk:'https://utalk.unipus.cn',utalk2:'https://utalk.unipus.cn/v2/pc',uc:'https://ucloud.unipus.cn/portal/sso/login'};
 async function openShell(){
   if(!curEnv())return;  $('shellName').textContent='正在打开内置浏览器…';
-  const r=await api('/api/shell',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})});
+  const p=plat();
+  const r=await api('/api/shell',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:SHELL_URLS[p]||''})});
   $('shellName').textContent=r.ok?'已打开，请在里面登录 / 选课':(r.error||'打开失败');
   if(r.ok){S.shellOpen=true;paintFlow()}
 }
@@ -567,16 +579,19 @@ async function shellPoll(){
     const addr=$('shellAddr');
     if(addr&&document.activeElement!==addr&&addr.value!==u)addr.value=u;
     $('addrRow').style.display='flex';
-    if(u.includes('courseware/')) $('shellName').textContent='内置浏览器：课时页 · '+(s.courseId||'')+(s.classId?' / '+s.classId:'');
+    const v2p=(plat()==='utalk2'||s.plat==='utalk2'||u.includes('_utalk2_default')||u.includes('/v2/pc'));
+    if(u.includes('courseware/')) $('shellName').textContent=(v2p?'内置浏览器：v2 课时页 · ':'内置浏览器：课时页 · ')+(s.courseId||'')+(s.classId?' / '+s.classId:'');
     else if(s.tutorialId) $('shellName').textContent='内置浏览器：课程页 · tutorialId='+s.tutorialId+(s.classId?' / '+s.classId:'');
+    else if(v2p&&u.includes('/v2/pc')) $('shellName').textContent='内置浏览器：Utalk v2'+(s.assignmentId?(' · assignmentId='+s.assignmentId):'');
     else if(u.includes('utalk')) $('shellName').textContent='内置浏览器：Utalk 首页 / 课程页';
     else if(u) $('shellName').textContent='内置浏览器：'+u.slice(0,80);
     // 检测到课程变了就自动切（不用再手动粘链接）；按「课程签名」去重，同一门课只试一次，失败也不再刷屏（抓取登录态后会重置重试）
-    const sig=s.courseId||(s.tutorialId?'t'+s.tutorialId:'');
+    // 新版 v2 的签名：课时页用 courseId，任务页（taskView/<assignmentId>）用 assignmentId
+    const sig=s.courseId||(s.tutorialId?'t'+s.tutorialId:'')||(s.assignmentId?'a'+s.assignmentId:'');
     if(sig && sig!==lastShellCourse){
       lastShellCourse=sig; lastShellUrl=s.url;
-      courseMsg(s.tutorialId?'检测到课程页，正在解析课程目录…':'检测到新课程，正在切换…');
-      const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})},45000);
+      courseMsg(s.tutorialId?'检测到课程页，正在解析课程目录…':(v2p?'检测到 v2 课程页，正在解析课程目录…':'检测到新课程，正在切换…'));
+      const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u,plat:v2p?'utalk2':plat()})},45000);
       if(r.ok){courseMsg('已识别 · '+(r.name||r.courseId||'')+'（'+r.units+' 个单元）');courseLoad();refresh(true)}
       else{courseMsg(r.error||'自动切换失败')}
     }
@@ -588,7 +603,7 @@ async function setCourse(){
   const u=$('courseUrl').value.trim();
   if(!u)return;
   courseMsg('读取目录…（最多等 45 秒）');
-  const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})},45000);
+  const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u,plat:plat()})},45000);
   if(r.ok){$('courseUrl').value='';courseMsg('已切换 · '+r.units+' 个单元');await courseLoad();refresh(true)}
   else{courseMsg(r.error||'切换失败')}
 }
@@ -770,7 +785,7 @@ async function saveTTS(){
 async function refresh(reset){
   if(!curEnv()||plat()==='uc')return;
   const st=await api('/api/login/status?env='+curEnv());
-  S.logged=!!st.logged;S.busy=!!st.busy;S.expire=st.expire||0;S.utalk=!!st.utalk;
+  S.logged=!!st.logged;S.busy=!!st.busy;S.expire=st.expire||0;S.utalk=!!st.utalk;S.v2=!!st.v2;
   $('loginInfo').textContent=S.logged?('已登录'+(S.expire?(' · 到期 '+new Date(S.expire*1000).toLocaleDateString()):'')):(S.busy?('等待登录… '+(st.msg||'')):(st.msg||'未登录'));
   if(reset){const g=await api('/api/groups?env='+curEnv());units=g.units||[];render();const h=await api('/api/history?env='+curEnv());renderHist(h.rows||[]);since=0}
   const l=await api('/api/log?env='+curEnv()+'&since='+since);
@@ -900,7 +915,12 @@ function setUcForce(on){
   }
   ucSelInfo();
 }
-function setPlat(p){localStorage.setItem('plat',p);applyPlat()}
+function setPlat(p){
+  localStorage.setItem('plat',p);
+  applyPlat();
+  // 把所选平台记到当前账号环境里（登录入口 / 跑课头的 appid 按它来）
+  if(curEnv()&&p!=='uc')api('/api/plat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),plat:p})});
+}
 function applyPlat(){
   const p=plat();$('plat').value=p;
   document.body.classList.toggle('plat-uc',p==='uc');
@@ -931,6 +951,15 @@ async function ucLogin(){
   $('ucLoginMsg').textContent=r.ok?(r.msg||'已打开浏览器，请在窗口里登录 U校园'):(r.error||'启动失败');
   $('ucLoginMsg').style.color=r.ok?'':'#b02a15';
   setTimeout(ucStatus,1500);
+}
+async function ucHarvest(){
+  if(!curEnv())return;
+  $('ucLoginMsg').style.color='';
+  $('ucLoginMsg').textContent='正在从内置浏览器抓取 U校园 登录态…';
+  const r=await api('/api/uc/harvest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv()})},60000);
+  $('ucLoginMsg').textContent=r.ok?(r.msg||'已抓取 U校园 登录态'):(r.error||'抓取失败');
+  $('ucLoginMsg').style.color=r.ok?'#1f6b46':'#b02a15';
+  if(r.ok){setTimeout(ucStatus,300);setTimeout(()=>ucPlan(true),600)}
 }
 async function ucPlan(force){
   if(!curEnv()||ucPlanBusy)return;
