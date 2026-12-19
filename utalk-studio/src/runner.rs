@@ -56,16 +56,19 @@ pub fn spawn(root: PathBuf, env: String, args: Vec<String>, runs: Runs) -> Resul
     let script = root.join("autorun.mjs");
     if !script.exists() { return Err(format!("找不到 {}", script.display())); }
     let (cid, class_id) = super::course::course_of(&dir);
+    let mut envs: Vec<(String, String)> = vec![
+        ("UTALK_HOME".into(), dir.to_string_lossy().to_string()),
+        ("UTALK_COURSE_ID".into(), cid),
+        ("UTALK_CLASS_ID".into(), class_id),
+    ];
+    // Utalk v2（新版）的 ucontent 接口要 appid=6（v1 不带这个头）
+    if super::course::plat_of(&dir) == "utalk2" { envs.push(("UTALK_APPID".into(), "6".into())); }
     spawn_job(Job {
         key: env,
         script,
         cwd: root.clone(),
         args,
-        envs: vec![
-            ("UTALK_HOME".into(), dir.to_string_lossy().to_string()),
-            ("UTALK_COURSE_ID".into(), cid),
-            ("UTALK_CLASS_ID".into(), class_id),
-        ],
+        envs,
         home: Some(dir),
     }, runs)
 }

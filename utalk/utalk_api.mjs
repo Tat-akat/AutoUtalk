@@ -26,18 +26,22 @@ export function cookieHeader(ck, host = 'ucontent.unipus.cn') {
 }
 
 export function makeClient(ck, { log = console.log, referer = `${HOST}/_utalk_default/pc.html?cid=${CLASS_ID}` } = {}) {
+  const uc = ck['ucontent.unipus.cn'] || {};
   const headers = {
     'User-Agent': UA,
     'Accept': 'application/json, text/plain, */*',
     'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
     'Content-type': 'application/json',
-    'X-CSRFTOKEN': ck['ucontent.unipus.cn'].csrftoken,
+    // Utalk v2（新版）登录后没有 ucontent 的 csrftoken —— 留空即可；v1 用抓到的那个
+    'X-CSRFTOKEN': uc.csrftoken || '',
     'X-ANNOTATOR-AUTH-TOKEN': ck.jwtToke,
     'uni-client-ver': '12040',
     'Origin': HOST,
     'Referer': referer,
     'Cookie': cookieHeader(ck),
   };
+  // Utalk v2 的播放器页把 appid=6 放在地址栏里，请求都带 appid 头；v1 不带
+  if (process.env.UTALK_APPID) headers.appid = process.env.UTALK_APPID;
   async function req(path, { method = 'GET', body, raw = false } = {}) {
     const url = path.startsWith('http') ? path : HOST + path;
     const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });

@@ -375,6 +375,8 @@ pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result
     let port = free_port();
     let exe = browser_cmd();
     let lightpanda = std::env::var("UTALK_BROWSER_ENGINE").map(|v| v == "lightpanda").unwrap_or(false);
+    // 新平台（Utalk v2）登录入口是 /v2/pc（会自动跳 SSO）
+    let start_url = if super::course::plat_of(env_dir) == "utalk2" { "https://utalk.unipus.cn/v2/pc" } else { START_URL };
 
     let mut args: Vec<String> = Vec::new();
     if lightpanda {
@@ -388,7 +390,7 @@ pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result
         args.push("--no-first-run".into());
         args.push("--no-default-browser-check".into());
         args.push("--new-window".into());
-        args.push(START_URL.into());
+        args.push(start_url.into());
     }
     let mut child = Command::new(&exe).args(&args)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
@@ -419,7 +421,7 @@ pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result
 
     let mut cdp = Cdp::connect(&browser_ws)?;
     // 自己开一个标签页并附着（页面 target 直连在 Edge 158 上收不到回包）
-    let target = cdp.call("Target.createTarget", json!({ "url": START_URL }), None)
+    let target = cdp.call("Target.createTarget", json!({ "url": start_url }), None)
         .map_err(|e| { let _ = child.kill(); format!("开标签页失败: {e}") })?;
     let target_id = target.get("targetId").and_then(|s| s.as_str()).unwrap_or("").to_string();
     let mut session = String::new();
@@ -431,10 +433,11 @@ pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result
     if !session.is_empty() {
         let _ = cdp.call("Page.enable", json!({}), Some(&session));
         let _ = cdp.call("Network.enable", json!({}), Some(&session));
-        let _ = cdp.call("Page.navigate", json!({ "url": START_URL }), Some(&session));
+        let _ = cdp.call("Page.navigate", json!({ "url": start_url }), Some(&session));
     }
 
     // 轮询浏览器级 cookie（Storage.getCookies 不依赖页面 target）
+    let is_v2 = super::course::plat_of(env_dir) == "utalk2";
     let mut flat = serde_json::Map::new();
     let t0 = std::time::Instant::now();
     let deadline = t0 + Duration::from_secs(timeout_secs);
@@ -459,7 +462,13 @@ pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result
                 if errs > 8 { return Err(format!("CDP 反复断开，登录中断：{e}")); }
             }
         }
-        if flat.contains_key("jwt") { break; } if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
+        if is_v2 {
+            // 新版：SSO 回来后先有 jwt，跳到 /v2/pc 才种下 ticket —— 两个都齐了才算登录完成
+            if flat.contains_key("jwt") && flat.contains_key("ticket") { break; }
+        } else {
+            if flat.contains_key("jwt") { break; }
+            if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
+        }
         ticks += 1;
         if ticks % 4 == 0 {
             report(&format!("等待登录…已等 {} 秒（当前 {} 个 cookie）", t0.elapsed().as_secs(), flat.len()));
@@ -471,11 +480,11 @@ pub fn login(env_dir: &Path, timeout_secs: u64, report: &dyn Fn(&str)) -> Result
         return Err(format!("等不到登录态（{} 秒超时，只看到 {} 个 cookie）", timeout_secs, flat.len()));
     }
 
-    report("已检测到登录 cookie，正在补播放器会话");
+    report(if is_v2 { "已检测到登录 cookie，正在补播放器会话（新版会话可选）" } else { "已检测到登录 cookie，正在补播放器会话" });
     // 平台现在要求浏览器自己走一遍统一认证才下发 ucontent 的会话 cookie，服务端直连拿不到，见 handshake
+    // 新版（v2）的播放页本来就不用 ucontent 的 sessionid/csrftoken，握手失败不算错
     if let Err(e) = handshake(&mut cdp, &mut flat) {
-        let _ = child.kill();
-        return Err(e);
+        if !is_v2 { let _ = child.kill(); return Err(e); }
     }
 
     let msg = persist(env_dir, &mut flat);
@@ -511,6 +520,59 @@ fn handshake(cdp: &mut Cdp, flat: &mut serde_json::Map<String, Value>) -> Result
     if !tid.is_empty() { let _ = cdp.call("Target.closeTarget", json!({ "targetId": tid }), None); }
     if ok { return Ok(()); }
     Err("没拿到 ucontent 的会话（sessionid / csrftoken）：内置浏览器里的登录可能已过期，重新登录后再点一次「已登录，抓取登录态」".into())
+}
+
+/// 从 SSO 的 jwt cookie（RS256，payload 里有 openId）解出 openId —— 新版（v2）登录下 /auth/api/user 拿到的是 302，
+/// 只能用 jwt payload 兜底
+fn jwt_open_id(jwt: &str) -> String {
+    let part = match jwt.split('.').nth(1) { Some(p) => p, None => return String::new() };
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(part.trim_end_matches('=').as_bytes()).ok()
+        .or_else(|| base64::engine::general_purpose::URL_SAFE.decode(part.as_bytes()).ok());
+    let v: Value = raw.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    v.get("openId").or_else(|| v.get("open_id")).and_then(|s| s.as_str()).unwrap_or("").to_string()
+}
+
+/// Utalk v2：用 utalk.unipus.cn 的 ticket cookie 换 account/login 的 userToken（24h），再问 jgy 拿学生角色 id。
+/// 返回 (userToken, roleId, appUserId, ssoId)；拿不到就都是空。
+fn v2_tokens_from_ticket(flat: &serde_json::Map<String, Value>) -> (String, String, i64, String) {
+    let ticket = flat.get("ticket").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if ticket.is_empty() { return (String::new(), String::new(), 0, String::new()); }
+    let hdr = flat.iter().map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
+    let resp = ureq::post("https://utalk.unipus.cn/apiv2/app/account/login")
+        .timeout(Duration::from_secs(20))
+        .set("Content-Type", "application/json;charset=utf8")
+        .set("uni-ticket", &ticket)
+        .set("uni-service", "https://utalk.unipus.cn/v2/pc")
+        .set("Cookie", &hdr)
+        .set("Origin", "https://utalk.unipus.cn")
+        .set("Referer", "https://utalk.unipus.cn/v2/pc/login")
+        .set("User-Agent", UA)
+        .send_string("{}");
+    let text = match resp { Ok(r) => r.into_string().unwrap_or_default(), Err(_) => return (String::new(), String::new(), 0, String::new()) };
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) != 0 { return (String::new(), String::new(), 0, String::new()); }
+    let rs = v.get("rs").cloned().unwrap_or(Value::Null);
+    let tok = rs.get("userToken").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let uid = rs.get("appUserId").and_then(|s| s.as_str()).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    let sso = rs.get("ssoId").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let mut role = String::new();
+    if !tok.is_empty() {
+        if let Ok(r) = ureq::get("https://jgy.unipus.cn/tm/common/getRoleAndMenuList")
+            .timeout(Duration::from_secs(15))
+            .set("user-token", &tok).set("role-id", "null").set("app-id", "6")
+            .set("uni-ticket", "null").set("check-session", "true")
+            .set("Origin", "https://utalk.unipus.cn").set("Referer", "https://utalk.unipus.cn/")
+            .set("User-Agent", UA).call() {
+            if let Ok(b) = r.into_string() {
+                if let Ok(j) = serde_json::from_str::<Value>(&b) {
+                    if let Some(id) = j.pointer("/value/roleList/0/id") {
+                        role = id.as_str().map(|s| s.to_string()).unwrap_or_else(|| id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    (tok, role, uid, sso)
 }
 
 /// 把 CDP 读到的 cookie 落成 cookies.json，并换出 openId/userId
@@ -565,6 +627,13 @@ fn persist(env_dir: &Path, flat: &mut serde_json::Map<String, Value>) -> Result<
         sleep(Duration::from_secs(2));
     }
 
+    // v2（新版）登录走 SSO：/auth/api/user 在 v2 下会被 302 到内网 lms-backend（拿不到 openId），
+    // openId 改从 SSO 的 jwt payload 解出来；有 utalk 的 ticket 就顺手换一份 v2 的 userToken / 角色 id 存进来。
+    if open_id.is_empty() { open_id = jwt_open_id(&get(flat, "jwt")); }
+    let (v2_token, v2_role, v2_uid, v2_sso) = v2_tokens_from_ticket(flat);
+    if open_id.is_empty() && !v2_sso.is_empty() { open_id = v2_sso; }
+    if user_id <= 0 && v2_uid > 0 { user_id = v2_uid; }
+
     let out = json!({
         "ucontent.unipus.cn": {
             "sessionid": get(flat, "sessionid"),
@@ -578,12 +647,19 @@ fn persist(env_dir: &Path, flat: &mut serde_json::Map<String, Value>) -> Result<
             "AFsyuFERGolRTTwfegrggT": get(flat, "AFsyuFERGolRTTwfegrggT"),
         },
         // Utalk 课程页链接要用的会话（/api/stu/tutorial/content 认这个 cookie）
+        // v2（新版）：ticket 是 /apiv2/app/account/login 的凭据，UTalk2ForUserInfo 是 v2 前端读的用户信息
         "utalk.unipus.cn": {
             "UTalkSession": get(flat, "UTalkSession"),
+            "ticket": get(flat, "ticket"),
+            "UTalk2ForUserInfo": get(flat, "UTalk2ForUserInfo"),
+            "JSESSIONID": get(flat, "JSESSIONID"),
         },
         "jwtToke": mint_jwt(&open_id),
         "openId": open_id,
         "userId": if user_id > 0 { json!(user_id) } else { Value::Null },
+        "v2UserToken": v2_token,
+        "v2RoleId": v2_role,
+        "v2UserId": v2_uid,
         "savedAt": super::store::now(),
     });
     let mut f = std::fs::File::create(env_dir.join("cookies.json")).map_err(|e| e.to_string())?;
@@ -614,17 +690,31 @@ pub fn harvest(env_dir: &Path, port: u16) -> Result<String, String> {
         .ok_or("拿不到内置浏览器的 CDP 地址")?;
     let mut cdp = Cdp::connect(&ws_url)?;
 
+    let is_v2 = super::course::plat_of(env_dir) == "utalk2";
     let mut flat = serde_json::Map::new();
     for i in 0..20 {
         if let Ok(v) = cdp.call("Storage.getCookies", json!({}), None) {
             flat = cookie_map(cookie_array(&v));
         }
-        if flat.contains_key("jwt") { break; } if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
+        if is_v2 {
+            if flat.contains_key("jwt") && flat.contains_key("ticket") { break; }
+        } else {
+            if flat.contains_key("jwt") { break; }
+            if flat.contains_key("sessionid") && flat.contains_key("csrftoken") { break; }
+        }
         if i == 19 { return Err("内置浏览器里还没登录（没看到 jwt cookie）：先在窗口里登进去再点这里".into()); }
         sleep(Duration::from_millis(600));
     }
-    handshake(&mut cdp, &mut flat)?;
-    persist(env_dir, &mut flat)
+    if !(flat.contains_key("sessionid") && flat.contains_key("csrftoken")) {
+        // 老版必须补 ucontent 的会话（握手）；新版（v2）根本没有这些 cookie，握手失败不算错
+        if let Err(e) = handshake(&mut cdp, &mut flat) {
+            if !is_v2 { return Err(e); }
+        }
+    }
+    let msg = persist(env_dir, &mut flat)?;
+    let oid = super::store::cookies(env_dir).get("openId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if oid.is_empty() { return Err(msg); }
+    Ok(msg)
 }
 
 
@@ -635,5 +725,8 @@ pub fn env_login_status(env_dir: &Path) -> (bool, i64) {
     // 光有 jwtToke 不算登录：缺 ucontent 的 csrftoken 时跑课会被拒，界面必须回到「抓取登录态」那一步
     let has_session = ck.pointer("/ucontent.unipus.cn/csrftoken").and_then(|v| v.as_str())
         .map(|s| !s.is_empty()).unwrap_or(false);
-    (ck.get("jwtToke").is_some() && has_session && expire > super::store::now(), expire)
+    // 新版（v2）登录没有 ucontent 的 csrftoken：有 utalk 的 ticket 或 v2UserToken 也算登录
+    let has_v2 = ck.pointer("/utalk.unipus.cn/ticket").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
+        || ck.get("v2UserToken").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+    (ck.get("jwtToke").is_some() && (has_session || has_v2) && expire > super::store::now(), expire)
 }

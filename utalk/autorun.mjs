@@ -105,8 +105,11 @@ try { ckRaw = JSON.parse(readFileSync(ckFile, 'utf8')); } catch (e) {
   console.error('  重新点一次「已登录，抓取登录态」会覆盖它。');
   process.exit(2);
 }
-if (!ckRaw['ucontent.unipus.cn'] || !ckRaw['ucontent.unipus.cn'].csrftoken) {
-  console.error('ERROR cookies.json 里没有 ucontent.unipus.cn 的 csrftoken —— 登录没抓全。');
+// v1 要 ucontent 的 csrftoken；v2（新版）登录没有这个 cookie，只要有 SSO 的 jwt + utalk 的 ticket 就能跑
+const hasV1 = ckRaw['ucontent.unipus.cn'] && ckRaw['ucontent.unipus.cn'].csrftoken;
+const hasV2 = ckRaw['.unipus.cn'] && ckRaw['.unipus.cn'].jwt && ckRaw['utalk.unipus.cn'] && ckRaw['utalk.unipus.cn'].ticket;
+if (!hasV1 && !hasV2) {
+  console.error('ERROR cookies.json 里没有 ucontent.unipus.cn 的 csrftoken（也没有 Utalk 的 ticket 会话）—— 登录没抓全。');
   console.error('  在内置浏览器里重新登录后点一次「已登录，抓取登录态」。');
   process.exit(2);
 }
@@ -208,7 +211,12 @@ async function buildPlan(gid, { group, summary, content }, { role, mcq }) {
       const data = content[comp.contents];
       if (!data) throw new Error(`${gid} ${pg}/${compId} content ${comp.contents} missing`);
       if (comp.type === 'SentencesToReadPc') {
-        const items = (data.audios || []).map(a => a.html);
+        // 填空句朗读：html 里是「____1____ (中文提示)」，照着念评测必低分；
+        // 内容自带 texts（填好空的完整句子）和 blankAnswers —— 有 texts 就用它
+        const items = (data.audios || []).map(a => {
+          const full = (a.texts || []).map(x => String(x || '').trim()).filter(Boolean).join(' ');
+          return full || a.html;
+        });
         items.forEach((h, i) => jobs.push({ id: `${pg}/${i}`, text: h, type: 1 }));
         plan.push({ ...base, n: items.length, items });
       } else if (comp.type === 'IndividualPresentationPc') {
