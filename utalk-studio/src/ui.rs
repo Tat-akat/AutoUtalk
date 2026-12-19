@@ -398,7 +398,18 @@ body.plat-uc #ucFlow{display:block}
 let envs=[],units=[],sel='',curUnit='',curGid='',since=0,groupsIndex={};
 const S={logged:false,busy:false,expire:0,courseId:'',courseName:'',shellOpen:false,tts:'',ai:''};
 const $=id=>document.getElementById(id);
-async function api(p,opt){const r=await fetch(p,opt);return r.json()}
+// 所有接口调用都带超时，且失败时返回 {ok:false,error} 而不是抛异常——
+// 这样按钮/状态文字不会永远停在「读取目录…」这种中间态。
+async function api(p,opt,ms){
+  const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),ms||60000);
+  try{
+    const r=await fetch(p,Object.assign({},opt||{},{signal:ac.signal}));
+    const t=await r.text();
+    try{return JSON.parse(t)}catch(e){return {ok:false,error:'服务返回异常（'+(r.status||'')+'）：'+String(t).slice(0,80)}}
+  }catch(e){
+    return {ok:false,error:(e&&e.name==='AbortError')?('请求超时：'+Math.round((ms||60000)/1000)+' 秒没有响应（上游慢/网络抖动），可以再点一次重试'):('连不上本地服务：'+e)};
+  }finally{clearTimeout(tm)}
+}
 async function boot(){
   const d=await api('/api/envs');
   envs=d.envs||[];
@@ -509,6 +520,7 @@ async function shellPoll(){
   if(!curEnv()||plat()==='uc')return;
   try{
     const s=await api('/api/shell?env='+curEnv());
+    if(s&&s.ok===false)return;
     S.shellOpen=!!s.open;
     if(!s.open){$('shellName').textContent='内置浏览器未打开';$('addrRow').style.display='none';paintFlow();return}
     const u=s.url||'';
@@ -524,7 +536,7 @@ async function shellPoll(){
       const c=await api('/api/course?env='+curEnv());
       if(c.courseId!==s.courseId){
         courseMsg('检测到新课程，正在切换…');
-        const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})});
+        const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})},45000);
         if(r.ok){courseMsg('已自动切换 · '+r.units+' 个单元');courseLoad();refresh(true)}
         else{courseMsg(r.error||'自动切换失败')}
       }
@@ -536,8 +548,8 @@ function courseMsg(t){$('courseState').textContent=t;$('courseMsg').textContent=
 async function setCourse(){
   const u=$('courseUrl').value.trim();
   if(!u)return;
-  courseMsg('读取目录…');
-  const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})});
+  courseMsg('读取目录…（最多等 45 秒）');
+  const r=await api('/api/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({env:curEnv(),url:u})},45000);
   if(r.ok){$('courseUrl').value='';courseMsg('已切换 · '+r.units+' 个单元');await courseLoad();refresh(true)}
   else{courseMsg(r.error||'切换失败')}
 }

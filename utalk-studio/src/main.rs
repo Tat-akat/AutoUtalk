@@ -214,7 +214,25 @@ fn main() {
     println!("数据目录: {}", utalk.display());
     let _ = open_browser(&format!("http://{addr}"));
 
-    for mut req in server.incoming_requests() {
+    for req in server.incoming_requests() {
+        let utalk2 = utalk.clone(); let runs2 = runs.clone(); let lb2 = login_busy.clone(); let lm2 = login_msg.clone();
+        let base2 = base.clone();
+        let path0 = req.url().to_string();
+        std::thread::spawn(move || {
+            let t0 = std::time::Instant::now();
+            serve(req, utalk2.clone(), runs2, lb2, lm2, port, base2);
+            let ms = t0.elapsed().as_millis();
+            if ms > 2500 {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(utalk2.join("studio-slow.log")) {
+                    let _ = writeln!(f, "{} {} {}ms", store::now(), path0, ms);
+                }
+            }
+        });
+    }
+}
+
+fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_busy: Arc<Mutex<Vec<String>>>, login_msg: Arc<Mutex<std::collections::HashMap<String, String>>>, port: u16, base: PathBuf) {
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("/").to_string();
         let query: std::collections::HashMap<String, String> = url.split_once('?').map(|(_, q)| {
@@ -222,7 +240,7 @@ fn main() {
         }).unwrap_or_default();
         let method = req.method().clone();
 
-        if method == Method::Options { send(req, 204, "text/plain", String::new()); continue; }
+        if method == Method::Options { send(req, 204, "text/plain", String::new()); return; }
 
         match (method, path.as_str()) {
             (Method::Get, "/") | (Method::Get, "/index.html") => {
@@ -243,9 +261,9 @@ fn main() {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
                 let busy = login_busy.lock().map(|m| m.contains(&env)).unwrap_or(false);
-                if busy { json_resp(req, json!({ "ok": true, "busy": true })); continue; }
+                if busy { json_resp(req, json!({ "ok": true, "busy": true })); return; }
                 if let Ok(mut m) = login_busy.lock() { m.push(env.clone()); }
                 let (lb, lm, e2, d2) = (login_busy.clone(), login_msg.clone(), env.clone(), dir.clone());
                 std::thread::spawn(move || {
@@ -279,12 +297,12 @@ fn main() {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
                 // 未登录就直接给可执行的提示，不要把 ENOENT 丢进日志
                 let ckf = dir.join("cookies.json");
                 if !ckf.exists() {
                     err_resp(req, 400, "这个环境还没有登录（找不到 cookies.json）。步骤：① 点「打开内置浏览器」，在弹出的窗口里登录 Utalk；② 回主界面点「已登录，抓取登录态」，顶栏变绿「已登录 · uid …」；③ 再点「跑选中」。每个账号环境要各登录一次。");
-                    continue;
+                    return;
                 }
                 let has_csrf = std::fs::read_to_string(&ckf).ok()
                     .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -292,7 +310,7 @@ fn main() {
                     .unwrap_or(false);
                 if !has_csrf {
                     err_resp(req, 400, "cookies.json 不完整（没有 ucontent.unipus.cn 的 csrftoken）—— 在内置浏览器里重新登录后点一次「已登录，抓取登录态」。");
-                    continue;
+                    return;
                 }
                 let mut a: Vec<String> = Vec::new();
                 let groups = s(&v, "groups");
@@ -343,7 +361,7 @@ fn main() {
                             if let Some(gs) = n.get("groups").and_then(|c| c.as_array()) {
                                 for g in gs {
                                     let gid = g.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                                    if gid.is_empty() { continue; }
+                                    if gid.is_empty() { return; }
                                     groups.push(json!({
                                         "gid": gid,
                                         "name": g.get("name").cloned().unwrap_or(Value::Null),
@@ -370,7 +388,7 @@ fn main() {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
                 let url = if s(&v, "url").is_empty() { "https://utalk.unipus.cn".to_string() } else { s(&v, "url") };
                 match browser::open_shell(&dir, &url) {
                     Ok(port) => { shell_set(&env, port); json_resp(req, json!({ "ok": true, "port": port })) }
@@ -381,8 +399,8 @@ fn main() {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
-                let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先打开内置浏览器并在里面登录"); continue; } };
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
+                let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先打开内置浏览器并在里面登录"); return; } };
                 match browser::harvest(&dir, port) {
                     Ok(msg) => json_resp(req, json!({ "ok": true, "msg": msg })),
                     Err(e) => err_resp(req, 400, &e),
@@ -392,7 +410,7 @@ fn main() {
             (Method::Post, "/api/shell/nav") => {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
-                let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先打开内置浏览器"); continue; } };
+                let port = match shell_port(&env) { Some(p) => p, None => { err_resp(req, 400, "请先打开内置浏览器"); return; } };
                 let url = s(&v, "url");
                 let new_tab = v.get("newTab").and_then(|x| x.as_bool()).unwrap_or(false);
                 let r = if new_tab { browser::shell_new_tab(port, &url) } else { browser::shell_nav(port, &url) };
@@ -406,7 +424,7 @@ fn main() {
                 let port = shell_port(&env);
                 if port.is_none() {
                     json_resp(req, json!({ "ok": true, "open": false, "pages": [] }));
-                    continue;
+                    return;
                 }
                 let port = port.unwrap();
                 let pages = browser::shell_pages(port);
@@ -439,9 +457,9 @@ fn main() {
             (Method::Post, "/api/course") => {                let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
                 let input = s(&v, "url");
-                if input.trim().is_empty() { err_resp(req, 400, "请粘贴课程或课时链接"); continue; }
+                if input.trim().is_empty() { err_resp(req, 400, "请粘贴课程或课时链接"); return; }
                 let (mut cid, mut class_id) = course::parse_url(&input);
                 // 也允许直接粘贴 course-v1:... 或纯数字 classId
                 if cid.is_empty() && input.trim().starts_with("course-v1:") { cid = input.trim().to_string(); }
@@ -450,7 +468,7 @@ fn main() {
                 }
                 if cid.is_empty() && class_id.is_empty() {
                     err_resp(req, 400, "链接里没找到 course-v1:… 或 cid=…；请在浏览器里打开该课程的任意一个课时，再复制地址栏整条链接");
-                    continue;
+                    return;
                 }
                 if cid.is_empty() || class_id.is_empty() {
                     let (c0, k0) = course::course_of(&dir);
@@ -504,8 +522,8 @@ fn main() {
                 let v = body_of(&mut req);
                 let url = s(&v, "url");
                 let tag = { let t = s(&v, "tag"); if t.is_empty() { "latest".to_string() } else { t } };
-                if !url.starts_with("https://") { err_resp(req, 400, "缺少下载地址"); continue; }
-                if upd_get().busy { json_resp(req, json!({ "ok": true, "busy": true, "msg": "已经在更新中" })); continue; }
+                if !url.starts_with("https://") { err_resp(req, 400, "缺少下载地址"); return; }
+                if upd_get().busy { json_resp(req, json!({ "ok": true, "busy": true, "msg": "已经在更新中" })); return; }
                 let upd = base.join("updates");
                 let _ = std::fs::create_dir_all(&upd);
                 let base2 = base.clone();
@@ -617,7 +635,7 @@ fn main() {
                     std::process::exit(0);
                 });
                 json_resp(req, json!({ "ok": true, "busy": true, "msg": "开始下载更新" }));
-                continue;
+                return;
             }
             (Method::Post, "/api/update/pending/clear") => {
                 let _ = std::fs::remove_file(base.join("updates").join("pending.json"));
@@ -657,9 +675,9 @@ fn main() {
             (Method::Post, "/api/ai") => {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
-                if env.is_empty() { err_resp(req, 400, "缺少 env"); continue; }
+                if env.is_empty() { err_resp(req, 400, "缺少 env"); return; }
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
                 match store::ai_save(&dir, &v) {
                     Ok(_) => json_resp(req, json!({ "ok": true })),
                     Err(e) => err_resp(req, 500, &e.to_string()),
@@ -704,13 +722,13 @@ fn main() {
             (Method::Post, "/api/tts") => {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
-                if env.is_empty() { err_resp(req, 400, "缺少 env"); continue; }
+                if env.is_empty() { err_resp(req, 400, "缺少 env"); return; }
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
                 // 选了克隆样本就先体检，别等到跑课才炸
                 if let Some(path) = v.get("mimo").and_then(|m| m.get("voice")).and_then(|x| x.as_str()) {
                     if path.ends_with(".mp3") || path.ends_with(".wav") || path.ends_with(".MP3") || path.ends_with(".WAV") {
-                        if let Err(e) = store::sample_check(path) { err_resp(req, 400, &e); continue; }
+                        if let Err(e) = store::sample_check(path) { err_resp(req, 400, &e); return; }
                     }
                 }
                 // voiceclone 模型必须给样本路径，否则跑课时必然报 Unknown voice
@@ -719,7 +737,7 @@ fn main() {
                     let voice = m.get("voice").and_then(|x| x.as_str()).unwrap_or("");
                     if model.contains("voiceclone") && !(voice.ends_with(".mp3") || voice.ends_with(".wav") || voice.ends_with(".MP3") || voice.ends_with(".WAV") || voice.starts_with("data:")) {
                         err_resp(req, 400, "voiceclone 需要样本音频：把「音色」填成 .wav / .mp3 的完整路径（10–30 秒干净人声，≤10 MB）");
-                        continue;
+                        return;
                     }
                 }
                 match store::tts_save(&dir, &v) {
@@ -753,12 +771,12 @@ fn main() {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let dir = store::dir_of(&utalk, &env);
-                if !dir.exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !dir.exists() { err_resp(req, 400, "环境不存在"); return; }
                 let script = uc_root(&utalk).join("scripts").join("uc_login.mjs");
-                if !script.exists() { err_resp(req, 400, "找不到 uc_login.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
+                if !script.exists() { err_resp(req, 400, "找不到 uc_login.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); return; }
                 let key = uc_key(&env);
                 let busy = login_busy.lock().map(|m| m.contains(&key)).unwrap_or(false);
-                if busy { json_resp(req, json!({ "ok": true, "busy": true, "msg": "已经在登录中" })); continue; }
+                if busy { json_resp(req, json!({ "ok": true, "busy": true, "msg": "已经在登录中" })); return; }
                 if let Ok(mut m) = login_busy.lock() { m.push(key.clone()); }
                 let (lb, lm, k2, home, node, script2, cwd2) = (login_busy.clone(), login_msg.clone(), key.clone(), uc_home(&utalk, &env), node_of(&utalk), script.clone(), uc_root(&utalk));
                 let (user, pass) = (s(&v, "user"), s(&v, "pass"));
@@ -789,8 +807,8 @@ fn main() {
                 let env = query.get("env").cloned().unwrap_or_default();
                 let home = uc_home(&utalk, &env);
                 let script = uc_root(&utalk).join("scripts").join("uc_run.mjs");
-                if !script.exists() { err_resp(req, 400, "找不到 uc_run.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
-                if !home.join("session.json").exists() { err_resp(req, 400, "这个账号环境还没登录 U校园：先在上面点「登录 U校园」。"); continue; }
+                if !script.exists() { err_resp(req, 400, "找不到 uc_run.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); return; }
+                if !home.join("session.json").exists() { err_resp(req, 400, "这个账号环境还没登录 U校园：先在上面点「登录 U校园」。"); return; }
                 let out_dir = home.join("out");
                 let mut cmd = std::process::Command::new(node_of(&utalk));
                 cmd.arg(&script).arg("--plan-json").arg("--home").arg(&home).arg("--out").arg(&out_dir)
@@ -811,13 +829,13 @@ fn main() {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let home = uc_home(&utalk, &env);
-                if !store::dir_of(&utalk, &env).exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !store::dir_of(&utalk, &env).exists() { err_resp(req, 400, "环境不存在"); return; }
                 if !home.join("session.json").exists() {
                     err_resp(req, 400, "这个账号环境还没登录 U校园：先在上面点「登录 U校园」，登录完成后再跑。");
-                    continue;
+                    return;
                 }
                 let script = uc_root(&utalk).join("scripts").join("uc_run.mjs");
-                if !script.exists() { err_resp(req, 400, "找不到 uc_run.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
+                if !script.exists() { err_resp(req, 400, "找不到 uc_run.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); return; }
                 let mut a: Vec<String> = vec!["--home".into(), home.to_string_lossy().to_string(), "--out".into(), home.join("out").to_string_lossy().to_string()];
                 let groups = s(&v, "groups");
                 if !groups.is_empty() { a.push("--groups".into()); a.push(groups); }
@@ -859,13 +877,13 @@ fn main() {
                 let v = body_of(&mut req);
                 let env = s(&v, "env");
                 let home = uc_home(&utalk, &env);
-                if !store::dir_of(&utalk, &env).exists() { err_resp(req, 400, "环境不存在"); continue; }
+                if !store::dir_of(&utalk, &env).exists() { err_resp(req, 400, "环境不存在"); return; }
                 if !home.join("session.json").exists() {
                     err_resp(req, 400, "这个账号环境还没登录 U校园：先在上面点「登录 U校园」。");
-                    continue;
+                    return;
                 }
                 let script = uc_root(&utalk).join("scripts").join("uc_video.mjs");
-                if !script.exists() { err_resp(req, 400, "找不到 uc_video.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); continue; }
+                if !script.exists() { err_resp(req, 400, "找不到 uc_video.mjs（utalk\\ucampus\\scripts）—— 重新打包一次"); return; }
                 let mut a: Vec<String> = vec!["--home".into(), home.to_string_lossy().to_string()];
                 let rate = v.get("rate").and_then(|x| x.as_i64()).unwrap_or(2);
                 a.push("--rate".into()); a.push(rate.to_string());
@@ -905,14 +923,13 @@ fn main() {
                 let md = std::fs::read_to_string(out_dir.join("answers.md")).unwrap_or_default();
                 let result = std::fs::read_to_string(out_dir.join("result.json")).ok()
                     .and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
-                if md.is_empty() { err_resp(req, 400, "还没有答案库：先跑一次。"); continue; }
+                if md.is_empty() { err_resp(req, 400, "还没有答案库：先跑一次。"); return; }
                 json_resp(req, json!({ "ok": true, "md": md, "result": result, "dir": out_dir.to_string_lossy() }));
             }
             (Method::Get, "/api/health") => json_resp(req, json!({ "ok": true, "name": "utalk-studio", "version": VERSION, "root": utalk.to_string_lossy() })),
             _ => err_resp(req, 404, "not found"),
         }
     }
-}
 
 fn urldecode(s: &str) -> String {
     let b = s.as_bytes();
