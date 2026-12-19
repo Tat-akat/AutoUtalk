@@ -50,6 +50,12 @@
 
 ## 更新日志
 
+### v1.15.1
+
+- **修好「粘课时链接切换课程报 No token（但我已登录）」**：ucontent 的课程接口只认 `X-ANNOTATOR-AUTH-TOKEN`（SPA 里本地自签的 `jwtToke`）这个请求头，少它一律回 `{code:6,'No token.'}`，跟 cookie 有没有过期无关。现在抓课程目录时会带上该头，粘贴任意课时链接（譬如 `cid=1059182` 的另一个教学班）都能正常拉回目录
+- **左侧任务列表可滚动**：给中间两张大卡片补上纵向 flex 布局，任务多了以后列表在自己的区域里滚动，不再被外层裁掉、滚轮没反应
+- **提示区不再被截成省略号**：内置浏览器状态 / 登录结果 / 课程错误等提示改为自动换行，长文案（如 `openId=… userId=…` 与报错全文）完整显示
+
 ### v1.15.0
 
 - **更新下载加镜像测速**：更新前先并发给 10 个下载源（GitHub 直连 + gh-proxy.org / gh-proxy.com / ghfast.top / ghproxy.net / mirror.ghproxy / moeyy.xyz / gh.llkk.cc / ghproxy.cc / gh-proxy.net）各发一个 128 KB 的 Range 请求测速（最多等 6 秒，返回错误页或拿不到 16 KB 以上的直接淘汰），选最快的那个下整包

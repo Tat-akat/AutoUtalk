@@ -56,10 +56,15 @@ pub fn parse_url(u: &str) -> (String, String) {
     (cid, class_id)
 }
 
-fn header(env: &Path) -> (String, String) {
+/// (Cookie 头, X-CSRFTOKEN, X-ANNOTATOR-AUTH-TOKEN)
+/// 注意：ucontent 的课程类接口（course_catalog / group / content / submit）只认 X-ANNOTATOR-AUTH-TOKEN
+/// （SPA 里的 localStorage.jwtToke，本地自签 HS256；我们存成 cookies.json 顶层的 jwtToke）。
+/// 少这个头，后端会直接回 `{code:6, 'No token.'}`——跟 cookie 是否过期无关。
+fn header(env: &Path) -> (String, String, String) {
     let ck = super::store::cookies(env);
     let csrf = ck.pointer("/ucontent.unipus.cn/csrftoken").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    (super::store::cookie_header(&ck), csrf)
+    let jwt = ck.get("jwtToke").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    (super::store::cookie_header(&ck), csrf, jwt)
 }
 
 pub fn normalize(v: &Value) -> Vec<Value> {
@@ -88,14 +93,17 @@ pub fn normalize(v: &Value) -> Vec<Value> {
 
 /// 抓课程目录并写回环境 catalog.json（{courseId, classId, name, units}）
 pub fn fetch(env: &Path, cid: &str, class_id: &str) -> Result<(Vec<Value>, String), String> {
-    let (cookie, csrf) = header(env);
+    let (cookie, csrf, jwt) = header(env);
     let url = format!("{HOST}/course/api/course_catalog/{cid}/default/");
     let resp = ureq::get(&url)
         .timeout(Duration::from_secs(30))
         .set("Cookie", &cookie)
         .set("X-CSRFTOKEN", &csrf)
+        .set("X-ANNOTATOR-AUTH-TOKEN", &jwt)
+        .set("Content-type", "application/json")
         .set("Accept", "application/json, text/plain, */*")
         .set("uni-client-ver", "12040")
+        .set("Origin", HOST)
         .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36")
         .set("Referer", &format!("{HOST}/_utalk_default/pc.html?cid={class_id}"))
         .call();
@@ -109,6 +117,9 @@ pub fn fetch(env: &Path, cid: &str, class_id: &str) -> Result<(Vec<Value>, Strin
     };
     // 未登录时后端会回一段非 JSON 的 {code:6,'No token.'}，先拦掉再解析
     if body.contains("No token") || body.contains("'code': 6") || body.contains("\"code\": 6") || body.contains("\"code\":6") {
+        if jwt.is_empty() {
+            return Err("当前环境的 cookies.json 缺 jwtToke（登录授权头）。请打开内置浏览器登录后点『已登录，抓取登录态』，再切换课程".into());
+        }
         return Err("登录已过期或没有该课程权限（No token）。请点右上角『登录 / 重登』重新登录后再切换课程".into());
     }
     let v: Value = serde_json::from_str(&body).map_err(|_| {

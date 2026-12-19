@@ -65,8 +65,8 @@ input:focus,select:focus{box-shadow:3px 3px 0 var(--mark)}
 .card{background:var(--card);border:2px solid var(--ink);border-radius:6px;box-shadow:6px 6px 0 var(--ink)}
 .flow-top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .flow-top b{font-size:17px;font-weight:800;letter-spacing:-.02em}
-.flow-msg{margin-left:auto;display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);min-width:0}
-.flow-msg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px}
+.flow-msg{margin-left:auto;display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);min-width:0;flex:1 1 320px;justify-content:flex-end}
+.flow-msg span{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 #sumText{font-size:13px;color:var(--ink-2)}
 .tape{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink);margin-top:12px}
 .tape li{padding:12px 14px;border-left:1px solid var(--line)}
@@ -89,11 +89,11 @@ body.ready .addrrow{margin-top:8px;padding-top:8px}
 .addrrow .k{white-space:nowrap}
 .addrrow input{flex:1 1 260px;min-width:0;font-family:var(--mono);font-size:12px;padding:5px 8px;border:1.5px solid var(--ink);background:#fff;color:var(--ink);border-radius:0}
 .addrrow button{padding:4px 9px;font-size:12px;flex:none}
-#addrMsg{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#addrMsg{white-space:normal;overflow-wrap:anywhere}
 
 /* ---- main ---- */
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(340px,420px) minmax(0,1fr);gap:20px;padding:18px 20px 22px}
-main>.card{min-height:0;overflow:hidden}
+main>.card{min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .cardhead{display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1.5px solid var(--ink);flex:none}
 .cardhead b{font-size:16px;font-weight:800;letter-spacing:-.02em}
 .cardhead .k{margin-left:auto;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
