@@ -303,7 +303,7 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                 // 未登录就直接给可执行的提示，不要把 ENOENT 丢进日志
                 let ckf = dir.join("cookies.json");
                 if !ckf.exists() {
-                    err_resp(req, 400, "这个环境还没有登录（找不到 cookies.json）。步骤：① 点「打开内置浏览器」，在弹出的窗口里登录 Utalk；② 回主界面点「已登录，抓取登录态」，顶栏变绿「已登录 · uid …」；③ 再点「跑选中」。每个账号环境要各登录一次。");
+                    err_resp(req, 400, "这个环境还没有登录（找不到 cookies.json）。步骤：① 点顶部「打开内置浏览器」，在弹出的窗口里登录 Utalk；② 回主界面点「抓取登录态」，顶栏变绿「已登录 · uid …」；③ 再点「跑选中」。每个账号环境要各登录一次。");
                     return;
                 }
                 let has_csrf = std::fs::read_to_string(&ckf).ok()

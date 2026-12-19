@@ -117,6 +117,31 @@ main>.card{min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .g.done .nm::before{content:"✓ ";color:var(--ok);font-weight:700}
 .g.done .sc{color:var(--ok)}
 .empty{padding:18px 16px;color:var(--dim);font-size:13px}
+/* 重刷模式开关：补漏（跳过已完成） / 重刷已完成 */
+.modesw{display:inline-flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden;margin-left:auto;flex:none}
+.modesw button{background:var(--card);color:var(--ink);border:0;padding:4px 12px;font:inherit;font-size:12.5px;font-weight:650;cursor:pointer}
+.modesw button+button{border-left:1.5px solid var(--ink)}
+.modesw button.on{background:var(--red);color:#fff}
+/* 任务树（文件管理器式：章 → 课时 → 任务组） */
+.unitT{border-bottom:1px solid var(--line-2)}
+.unitT>.trow{position:sticky;top:0;z-index:2;background:var(--paper-2);border-bottom:1px solid var(--line-2)}
+.nodeT{border-top:1px solid var(--line)}
+.nodeT>.trow{padding-left:24px}
+.trow{display:flex;align-items:center;gap:6px;padding:6px 10px;cursor:pointer;user-select:none}
+.trow:hover{background:var(--paper-2)}
+.tw{width:12px;flex:none;text-align:center;font-size:10px;color:var(--muted);transition:transform .15s}
+.unitT.closed>.trow .tw,.nodeT.closed>.trow .tw{transform:rotate(-90deg)}
+.unitT.closed>.kids,.nodeT.closed>.kids{display:none}
+.trow .ttl{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.unitT>.trow .ttl{font-family:var(--mono);font-size:11.5px;letter-spacing:.06em;font-weight:700;color:var(--ink-2)}
+.nodeT>.trow .ttl{font-size:12.5px;color:var(--muted)}
+.trow .cnt{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--dim);flex:none}
+.trow .uchip{flex:none;background:none;border:1px solid var(--line-2);border-radius:3px;padding:1px 7px;font-size:11px;color:var(--muted);cursor:pointer}
+.trow .uchip:hover{border-color:var(--red);color:var(--red-ink)}
+.nodeT>.kids>.g{padding:5px 12px 5px 46px;border-top:0}
+.nodeT>.kids>.g+.g{border-top:1px solid var(--line)}
+.g .nm{flex:1 1 auto;min-width:0}
+.g .gd{margin-left:6px;font-family:var(--mono);font-size:10.5px;color:var(--dim);flex:none}
 .acts{display:flex;gap:10px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
 .chk{font-size:13px;color:var(--ink-2);display:flex;align-items:center;gap:6px;cursor:pointer;margin-left:auto}
 .chk input{width:16px;height:16px;padding:0;accent-color:var(--red)}
@@ -255,7 +280,11 @@ body.plat-uc #ucFlow{display:block}
       <button class="btn btn-sm alt" id="btnSel" onclick="run({groups:sel})" disabled title="只跑左边选中的那一个任务组。先在左边点一下任务。">只跑选中这一组</button>
       <button class="btn btn-sm alt" id="btnUnit" onclick="run({unit:curUnit})" disabled title="跑选中任务所在的整章。先在左边点一下该章里的任意任务。">跑这一章</button>
       <button class="btn btn-sm stop" onclick="stop()" title="立刻停止正在跑的任务。已经做完的题目分数会保留。">停止</button>
-      <label class="chk" title="勾上后，已经做过的任务也会重做并覆盖原来的分数。只想补没做的就别勾。"><input type="checkbox" id="force"> 强制重跑</label>
+      <span class="modesw" id="modeSw" title="补漏：只做还没完成的，已完成的自动跳过。重刷：已完成的也重做一遍并覆盖原分数（选中的组 / 这一章 / 全部都会重跑）。">
+        <button type="button" id="mdFill" class="on" onclick="setForce(false)">补漏</button>
+        <button type="button" id="mdRedo" onclick="setForce(true)">重刷已完成</button>
+      </span>
+      <input type="checkbox" id="force" hidden>
     </div>
     <div class="metrics">
       <div class="kv" title="正在处理的任务组编号"><b>当前组</b><span id="curGid">—</span></div>
@@ -308,7 +337,11 @@ body.plat-uc #ucFlow{display:block}
       <button class="btn btn-sm alt" id="ucBtnVideo" onclick="ucVideo()" title="视频组（看过就算）不能靠接口标记：点这个会打开播放器，把每个视频按下面的倍速自动播完，播完平台自己标记已完成。">看视频（自动倍速）</button>
       <label class="chk" style="margin-left:0" title="看视频时的播放倍速。2 倍速最省时间；平台按播完算完成。"><input type="number" id="ucRate" value="2" min="1" max="4" step="0.5" style="width:56px"> 倍速</label>
       <button class="btn btn-sm stop" onclick="ucStop()" title="立刻停止。已经提交 / 已经播完的进度会保留。">停止</button>
-      <label class="chk" title="勾上后，已经完成的组也会重做并覆盖原来的答案。只想补没做的就别勾。"><input type="checkbox" id="ucForce"> 强制重跑</label>
+      <span class="modesw" id="ucModeSw" title="补漏：只做还没完成的。重刷：已完成的也重做一遍并覆盖原答案。">
+        <button type="button" id="ucMdFill" class="on" onclick="setUcForce(false)">补漏</button>
+        <button type="button" id="ucMdRedo" onclick="setUcForce(true)">重刷已完成</button>
+      </span>
+      <input type="checkbox" id="ucForce" hidden>
       <label class="chk" style="margin-left:0" title="每组之间的间隔秒数。平台连续提交约 6–8 次会返回「操作过于频繁」，调大更稳；被限流后脚本会自己退避重试。"><input type="number" id="ucDelay" value="12" min="0" max="120"> 组间隔(秒)</label>
     </div>
     <div class="metrics">
@@ -420,6 +453,7 @@ async function boot(){
   $('env').innerHTML=envs.map(e=>`<option value="${e.id}" ${e.id===saved?'selected':''}>${e.name}${e.expired?'（登录过期）':''}</option>`).join('');
   $('env').onchange=()=>{localStorage.setItem('env',$('env').value);sel='';curUnit='';selInfo();refresh(true);aiLoad();ttsLoad();courseLoad();
     ucSel='';ucUnit='';ucSince=0;ucUnits=[];ucRender();ucSelInfo();if(plat()==='uc'){ucStatus();ucPlan(false);ucAnswers()}};
+  setForce(localStorage.getItem('autoutalk_redo')==='1');setUcForce(localStorage.getItem('autoutalk_uc_redo')==='1');
   refresh(true);aiLoad();ttsLoad();courseLoad();bootUpdate();setInterval(poll,1600);setInterval(shellPoll,2500);shellPoll();applyPlat();
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSettings()});
 }
@@ -458,7 +492,9 @@ function paintFlow(){
   const dis=!ready;
   $('btnAll').disabled=dis;$('btnSel').disabled=dis||!sel;$('btnUnit').disabled=dis||!curUnit;
   if(dis)$('btnAll').title='先完成上面的步骤：登录 → 抓取登录态 → 确认课程。';
-  else $('btnAll').title='把课程里所有还没完成的任务组跑完，已经完成的自动跳过。多数人只需要点这个。';
+  else $('btnAll').title=FORCE
+    ?'重刷模式：课程里所有任务组都会重做一遍（包括已完成的），原分数会被覆盖。'
+    :'把课程里所有还没完成的任务组跑完，已经完成的自动跳过。多数人只需要点这个。';
 }
 function openSettings(t){$('drawer').classList.add('open');$('mask').classList.add('open');showTab(t||'tts')}
 function closeSettings(){$('drawer').classList.remove('open');$('mask').classList.remove('open')}
@@ -752,33 +788,64 @@ function parse(lines){
     const em=s.match(/^\[exit (\d+)\]$/);if(em){setTimeout(()=>refresh(true),400)}
   }
 }
-function unitCaption(id){const u=units.find(x=>x.id===id);return u?(u.caption||u.id):''}
+// 任务树：章 → 课时 → 任务组；折叠状态记在 localStorage（t|<unit> / n|<unit>|<node>）
+const CN=['一','二','三','四','五','六','七','八','九','十','十一','十二','十三','十四','十五','十六','十七','十八','十九','二十'];
+function cnNum(n){return CN[n-1]||String(n)}
+let treeClosed=(()=>{try{return new Set(JSON.parse(localStorage.getItem('utalk_tree_closed')||'[]'))}catch(e){return new Set()}})();
+function toggleTree(k){if(treeClosed.has(k))treeClosed.delete(k);else treeClosed.add(k);localStorage.setItem('utalk_tree_closed',JSON.stringify([...treeClosed]));render()}
+function unitCaption(id){const i=units.findIndex(x=>x.id===id);return i<0?'':('第'+cnNum(i+1)+'章 · '+(units[i].caption||units[i].id))}
+// 重刷模式（force）：补漏=已完成的跳过；重刷=已完成的也重做一遍并覆盖原分数
+let FORCE=false;
+function setForce(on){
+  FORCE=!!on;localStorage.setItem('autoutalk_redo',FORCE?'1':'0');
+  const c=$('force');if(c)c.checked=FORCE;
+  const a=$('mdFill'),b=$('mdRedo');if(a)a.classList.toggle('on',!FORCE);if(b)b.classList.toggle('on',FORCE);
+  const all=$('btnAll');
+  if(all){
+    all.textContent=FORCE?'重刷全部任务':'跑完所有未完成';
+    all.classList.toggle('stop',FORCE);
+    if(!all.disabled)all.title=FORCE
+      ?'重刷模式：课程里所有任务组都会重做一遍（包括已完成的），原分数会被覆盖。'
+      :'把课程里所有还没完成的任务组跑完，已经完成的自动跳过。多数人只需要点这个。';
+  }
+  selInfo();
+}
 function selInfo(){
-  $('selInfo').textContent=sel?('已选 '+sel+(curUnit?(' · '+unitCaption(curUnit)):'')):'还没选任务';
-  $('btnSel').textContent=sel?('只跑 '+sel):'只跑选中这一组';
-  $('btnUnit').textContent=curUnit?('跑这一章（'+unitCaption(curUnit)+'）'):'跑这一章';
+  $('selInfo').textContent=sel?('已选 '+sel+(curUnit?(' · '+unitCaption(curUnit)):'')+(FORCE?' · 重刷模式':'')):'还没选任务';
+  $('btnSel').textContent=sel?((FORCE?'重刷 ':'只跑 ')+sel):'只跑选中这一组';
+  $('btnSel').title=FORCE?'重刷模式：把选中的这一组重做一遍（已完成的也会重做并覆盖原分数）。':'只跑左边选中的那一个任务组。先在左边点一下任务。';
+  $('btnUnit').textContent=curUnit?((FORCE?'重刷本章（':'跑这一章（')+unitCaption(curUnit)+'）'):'跑这一章';
+  $('btnUnit').title=FORCE?'重刷模式：把选中任务所在整章重做一遍（已完成的也会重做）。':'跑选中任务所在的整章。先在左边点一下该章里的任意任务。';
   paintFlow();
 }
 function render(){
   const f=$('filter').value.toLowerCase();
   let html='',total=0,done=0;
-  for(const u of units){
-    let body='';
-    for(const n of (u.nodes||[])){
+  units.forEach((u,ui)=>{
+    const ns=(u.nodes||[]);
+    let uTotal=0,uDone=0,kids='';
+    ns.forEach((n,ni)=>{
       const all=(n.groups||[]);
-      for(const g of all){total++;if(g.done)done++}
+      const nd=all.filter(g=>g.done).length;
+      uTotal+=all.length;uDone+=nd;
       const gs=all.filter(g=>!f||(g.gid+' '+(g.name||'')).toLowerCase().includes(f));
-      if(!gs.length)continue;
-      body+=`<div class="node">${(n.name||'').trim()}</div>`;
-      for(const g of gs){
+      if(!gs.length)return;
+      const nk='n|'+u.id+'|'+(n.url||ni);
+      const nclosed=treeClosed.has(nk)&&!f;
+      let gh='';
+      gs.forEach(g=>{
         groupsIndex[g.gid]=g;
         const tip=(g.done?'已完成':'未完成')+(g.score!=null?(' · 得分 '+g.score):'')+' · 点一下选中，再用右边「只跑这一组 / 跑这一章」';
-        body+=`<div class="g ${g.done?'done':''} ${g.gid===sel?'sel':''}" data-g="${g.gid}" data-u="${u.id}" title="${tip}" onclick="pick('${g.gid}','${u.id}')">
-          <span class="nm">${g.name||''} · ${g.gid}</span><span class="sc">${g.score!=null?g.score:(g.done?'✓':'')}</span></div>`;
-      }
-    }
-    if(body)html+=`<div class="unit">${u.caption||u.id}</div>${body}`;
-  }
+        gh+=`<div class="g ${g.done?'done':''} ${g.gid===sel?'sel':''}" data-g="${g.gid}" data-u="${u.id}" title="${tip}" onclick="pick('${g.gid}','${u.id}')"><span class="nm">${g.name||''}</span><span class="gd">${g.gid}</span><span class="sc">${g.score!=null?g.score:(g.done?'✓':'')}</span></div>`;
+      });
+      kids+=`<div class="nodeT${nclosed?' closed':''}"><div class="trow" onclick="toggleTree('${nk}')" title="点一下展开 / 收起这个课时"><span class="tw">▾</span><span class="ttl">${(n.name||u.id).trim()}</span><span class="cnt">${nd}/${all.length}</span></div><div class="kids">${gh}</div></div>`;
+    });
+    total+=uTotal;done+=uDone;
+    if(!kids)return;
+    const uk='t|'+u.id;
+    const uclosed=treeClosed.has(uk)&&!f;
+    html+=`<div class="unitT${uclosed?' closed':''}"><div class="trow" onclick="toggleTree('${uk}')" title="点一下展开 / 收起这一章"><span class="tw">▾</span><span class="ttl">第${cnNum(ui+1)}章 · ${u.caption||u.id}</span><span class="cnt">${uDone}/${uTotal}</span><button class="uchip" onclick="event.stopPropagation();run({unit:'${u.id}'})" title="直接跑这一章（重刷模式开启时，这一章已完成的也会重做）">跑本章</button></div><div class="kids">${kids}</div></div>`;
+  });
   $('list').innerHTML=html||'<div class="empty">还没有课时表。先在上面完成「打开内置浏览器 → 抓取登录态」，程序会自动把课程目录拉下来。</div>';
   $('progTxt').textContent=total?('已完成 '+done+' / '+total):'—';
   $('progPct').textContent=total?(Math.round(done/total*100)+'%'):'—';
@@ -791,7 +858,7 @@ function renderHist(rows){
 async function run(o){
   if(o.groups!==undefined&&!o.groups)return alert('先在左边点一个任务');
   if(o.unit!==undefined&&!o.unit)return alert('先在左边点一个任务（用它所在的章）');
-  const body={env:curEnv(),force:$('force').checked,...o};
+  const body={env:curEnv(),force:FORCE,...o};
   $('log').textContent='';since=0;
   const d=await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!d.ok){
@@ -810,6 +877,21 @@ async function newEnv(){
 
 // ---------- U校园（视听说教程）----------
 let ucUnits=[],ucSel='',ucUnit='',ucSince=0,ucVSince=0,ucLogged=false,ucPlanBusy=false,ucWasActive=false;
+let UC_FORCE=false;
+function setUcForce(on){
+  UC_FORCE=!!on;localStorage.setItem('autoutalk_uc_redo',UC_FORCE?'1':'0');
+  const c=$('ucForce');if(c)c.checked=UC_FORCE;
+  const a=$('ucMdFill'),b=$('ucMdRedo');if(a)a.classList.toggle('on',!UC_FORCE);if(b)b.classList.toggle('on',UC_FORCE);
+  const all=$('ucBtnAll');
+  if(all){
+    all.textContent=UC_FORCE?'重刷全部已完成':'跑完所有未完成';
+    all.classList.toggle('stop',UC_FORCE);
+    all.title=UC_FORCE
+      ?'重刷模式：课程里所有组都会重做一遍（包括已完成的），原答案会被覆盖。'
+      :'把课程里所有还没完成的组做掉：客观题先提交一次逼出公开答案，再按答案重提拿满分；视频 / 文本 / 自评直接标记已学；口语与上传题只标记完成。';
+  }
+  ucSelInfo();
+}
 function setPlat(p){localStorage.setItem('plat',p);applyPlat()}
 function applyPlat(){
   const p=plat();$('plat').value=p;
@@ -887,7 +969,7 @@ async function ucRun(o){
   if(!curEnv())return;
   if(o.groups!==undefined&&!o.groups)return alert('先在左边点一个任务');
   if(o.unit!==undefined&&!o.unit)return alert('先在左边点一个任务（用它所在的单元）');
-  const body={env:curEnv(),force:$('ucForce').checked,delay:Number($('ucDelay').value||12),...o};
+  const body={env:curEnv(),force:UC_FORCE,delay:Number($('ucDelay').value||12),...o};
   $('ucLog').textContent='';ucSince=0;ucVSince=0;
   const d=await api('/api/uc/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!d.ok){$('ucLog').textContent='[启动失败] '+(d.error||'未知原因')+'\n';alert(d.error||'启动失败')}
