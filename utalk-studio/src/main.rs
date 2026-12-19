@@ -206,13 +206,36 @@ fn main() {
     let login_msg: Arc<Mutex<std::collections::HashMap<String, String>>> = Arc::new(Mutex::new(std::collections::HashMap::new()));
 
     let addr = format!("127.0.0.1:{port}");
-    let server = match Server::http(&addr) {
-        Ok(s) => s,
-        Err(e) => { eprintln!("端口 {port} 起不来: {e}"); std::process::exit(1); }
+    // 启动日志：更新重启后如果新进程没起来 / 端口被占，这里会有记录（utalk\studio.log）
+    let logfile = utalk.join("studio.log");
+    let logit = |msg: &str| {
+        use std::io::Write;
+        if let Ok(m) = std::fs::metadata(&logfile) { if m.len() > 400_000 { let _ = std::fs::remove_file(&logfile); } }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&logfile) {
+            let _ = writeln!(f, "{} {}", store::now(), msg);
+        }
     };
+    logit(&format!("boot v{VERSION} pid={} port={port} utalk={}", std::process::id(), utalk.display()));
+    // 旧进程刚退出时端口/句柄可能还没完全释放：最多重试 40 次（约 20 秒），每次失败都记日志
+    let mut srv = None;
+    for attempt in 1..=40u32 {
+        match Server::http(&addr) {
+            Ok(s) => { srv = Some(s); break; }
+            Err(e) => { logit(&format!("bind {addr} failed ({attempt}/40): {e}")); std::thread::sleep(std::time::Duration::from_millis(500)); }
+        }
+    }
+    let server = match srv {
+        Some(s) => s,
+        None => { logit(&format!("bind {addr} failed after 40 tries, exit")); eprintln!("端口 {port} 起不来"); std::process::exit(1); }
+    };
+    logit(&format!("listening {addr}, opening browser"));
     println!("Utalk Studio → http://{addr}");
     println!("数据目录: {}", utalk.display());
-    let _ = open_browser(&format!("http://{addr}"));
+    let url0 = format!("http://{addr}");
+    match open_browser(&url0) {
+        Ok(_) => logit(&format!("open_browser {url0} ok")),
+        Err(e) => logit(&format!("open_browser {url0} err: {e}")),
+    }
 
     for req in server.incoming_requests() {
         let utalk2 = utalk.clone(); let runs2 = runs.clone(); let lb2 = login_busy.clone(); let lm2 = login_msg.clone();
@@ -651,8 +674,8 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                     let bat = upd.join("apply.bat");
                     let log = upd.join("apply.log");
                     let script = format!(
-                        "@echo off\r\nchcp 65001 >nul\r\nset LOG=\"{log}\"\r\necho [%date% %time%] apply {tag} start >> %LOG%\r\n:wait\r\ntasklist /FI \"IMAGENAME eq utalk-studio.exe\" | find /I \"utalk-studio.exe\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\necho [%date% %time%] old process exited >> %LOG%\r\nif exist \"{dst}\\utalk-studio.exe\" copy /Y \"{dst}\\utalk-studio.exe\" \"{dst}\\utalk-studio.exe.bak\" >> %LOG% 2>&1\r\nxcopy /E /I /Y \"{src}\\*\" \"{dst}\\\" >> %LOG% 2>&1\r\nif errorlevel 1 (\r\n  echo [%date% %time%] xcopy FAILED >> %LOG%\r\n  start \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\n  exit /b 1\r\n)\r\necho [%date% %time%] xcopy ok >> %LOG%\r\nstart \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\necho [%date% %time%] started new version >> %LOG%\r\ntimeout /t 1 /nobreak >nul\r\ndel \"%~f0\"\r\n",
-                        log = log.display(), tag = tag2, src = root.display(), dst = base2.display(), port = port2);
+                        "@echo off\r\nchcp 65001 >nul\r\nset LOG=\"{log}\"\r\necho [%date% %time%] apply {tag} start (old pid {pid}, port {port}) >> %LOG%\r\nset /a tries=0\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" /NH 2>nul | find /I \"utalk-studio.exe\" >nul\r\nif errorlevel 1 goto go\r\nset /a tries+=1\r\nif %tries% GEQ 90 goto go\r\ntimeout /t 1 /nobreak >nul\r\ngoto wait\r\n:go\r\necho [%date% %time%] old process gone after %tries%s >> %LOG%\r\nif exist \"{dst}\\utalk-studio.exe\" copy /Y \"{dst}\\utalk-studio.exe\" \"{dst}\\utalk-studio.exe.bak\" >> %LOG% 2>&1\r\nxcopy /E /I /Y \"{src}\\*\" \"{dst}\\\" >> %LOG% 2>&1\r\nif errorlevel 1 (\r\n  echo [%date% %time%] xcopy FAILED >> %LOG%\r\n  start \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\n  exit /b 1\r\n)\r\necho [%date% %time%] xcopy ok >> %LOG%\r\nstart \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\necho [%date% %time%] started new version >> %LOG%\r\ntimeout /t 4 /nobreak >nul\r\ncurl.exe -s -f -m 4 -o nul http://127.0.0.1:{port}/api/health\r\nif errorlevel 1 goto bad\r\necho [%date% %time%] health ok >> %LOG%\r\ngoto done\r\n:bad\r\necho [%date% %time%] health FAILED (new exe not answering) >> %LOG%\r\n:done\r\ndel \"%~f0\"\r\nexit\r\n",
+                        log = log.display(), tag = tag2, pid = std::process::id(), src = root.display(), dst = base2.display(), port = port2);
                     if std::fs::write(&bat, script).is_err() {
                         upd_set(|s| { s.busy = false; s.error = "写升级脚本失败（目录可能只读）".into(); s.stage = "失败".into(); });
                         return;
@@ -660,7 +683,16 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                     // 记录待确认版本，重启后前端用它确认"真的更新了"
                     let _ = std::fs::write(upd.join("pending.json"), json!({ "tag": tag2, "version": tag2.trim_start_matches('v'), "from": VERSION }).to_string());
                     upd_set(|s| { s.stage = "正在重启应用…".into(); s.pct = 100.0; });
-                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "/MIN", &bat.to_string_lossy()]).spawn();
+                    // 在隐藏的 cmd 里直接跑 apply.bat（不用 start /MIN，避免 cmd /K 窗口在脚本跑完后残留）
+                    let bat_s = bat.to_string_lossy().to_string();
+                    {
+                        use std::os::windows::process::CommandExt;
+                        let _ = std::process::Command::new("cmd")
+                            .args(["/C", &bat_s])
+                            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                            .creation_flags(0x0800_0000)
+                            .spawn();
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(500));
                     std::process::exit(0);
                 });

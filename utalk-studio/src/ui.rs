@@ -597,7 +597,7 @@ async function setCourse(){
 async function bootUpdate(){
   try{
     const st=await api('/api/update/status');
-    if(st.version)$('verTag').textContent='v'+st.version;
+    if(st.version){updVer0=st.version;$('verTag').textContent='v'+st.version}
     if(st.busy){updBox('正在更新到 '+(st.tag||'新版本'),st.stage||'…',false);updPoll(st.tag);return}
     if(st.pending&&st.pending.version&&st.version&&st.pending.version===st.version){
       $('verTag').textContent='v'+st.version+' · 刚更新';
@@ -626,7 +626,7 @@ async function checkUpdate(){
     }
   }catch(e){$('updBtn').textContent='检查更新';updBox('检查更新失败','连不上本地服务：'+e,true)}
 }
-let updTimer=null, updTarget='';
+let updTimer=null, updTarget='', updVer0='';
 function updBox(title,text,err){
   let b=document.getElementById('updBox');
   if(!b){
@@ -642,26 +642,27 @@ function updBox(title,text,err){
 }
 function updPoll(tag){
   updTarget=tag; if(updTimer)clearInterval(updTimer);
-  let lastSee=Date.now(), down=false;
+  let lastSee=Date.now(), down=false, nagged=false;
   updTimer=setInterval(async()=>{
-    try{
-      const st=await api('/api/update/status');
-      down=false; lastSee=Date.now();
-      updBox('正在更新到 '+(st.tag||updTarget||'新版本'), st.stage||'…', !!st.error);
-      const pct=st.total>0?st.pct:(st.busy?0:100);
-      document.getElementById('updBar').style.width=Math.max(0,Math.min(100,pct))+'%';
-      document.getElementById('updPct').textContent=st.total>0?pct.toFixed(0)+'%':'';
-      if(st.error){clearInterval(updTimer);updTimer=null;alert('更新失败：'+st.error);return}
-      if(st.pending && st.pending.version && st.version && st.pending.version===st.version){
-        clearInterval(updTimer);updTimer=null;
-        updBox('已更新到 v'+st.version,'新版本已启动，正在刷新页面…',false);
-        document.getElementById('updBar').style.width='100%';
-        await api('/api/update/pending/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-        setTimeout(()=>location.reload(),900);
-      }
-    }catch(e){
-      if(!down){down=true;updBox('应用正在重启…','旧进程已退出，等待新版本起来（最多 30 秒）…',false)}
-      if(Date.now()-lastSee>45000){clearInterval(updTimer);updTimer=null;updBox('没等到应用重启','升级脚本可能没跑起来。手动启动 utalk-studio.exe 即可；详情见 updates\\apply.log',true)}
+    const st=await api('/api/update/status');
+    if(!st||st.ok===false){
+      if(!down){down=true;updBox('应用正在重启…','旧进程已退出，等待新版本起来…',false)}
+      if(Date.now()-lastSee>45000&&!nagged){nagged=true;updBox('还在等新版本起来…','如果一直起不来：手动双击 Start Utalk Studio.bat；详情见 updates\\apply.log 和 utalk\\studio.log。新版本起来后这个页面会自动刷新。',true)}
+      return;
+    }
+    down=false; lastSee=Date.now();
+    updBox('正在更新到 '+(st.tag||updTarget||'新版本'), st.stage||'…', !!st.error);
+    const pct=st.total>0?st.pct:(st.busy?0:100);
+    const bar=document.getElementById('updBar'); if(bar)bar.style.width=Math.max(0,Math.min(100,pct))+'%';
+    const pp=document.getElementById('updPct'); if(pp)pp.textContent=st.total>0?pct.toFixed(0)+'%':'';
+    if(st.error){clearInterval(updTimer);updTimer=null;alert('更新失败：'+st.error);return}
+    const done=!st.busy&&((st.pending&&st.pending.version&&st.version&&st.pending.version===st.version)||(updVer0&&st.version&&st.version!==updVer0));
+    if(done){
+      clearInterval(updTimer);updTimer=null;
+      updBox('已更新到 v'+st.version,'新版本已启动，正在刷新页面…',false);
+      if(bar)bar.style.width='100%';
+      await api('/api/update/pending/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      setTimeout(()=>{location.href=location.pathname+'?v='+Date.now()},800);
     }
   },500);
 }
