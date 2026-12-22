@@ -9,7 +9,7 @@ export const UC = 'https://ucontent.unipus.cn';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
 // 埋点类 cookie 不能带，否则网关报 400 Request Header Or Cookie Too Large
 const SKIP = /^(sensorsdata|Hm_|HMACCOUNT|sajssdk|_um_)/i;
-const ANNOTATOR_SECRET = '<REDACTED_SECRET>';
+const ANNOTATOR_SECRET = 'a824b379f126b8b7aa5e33dee83fb0a05aa7462c';
 
 // 平台 id 是 64 位整数，JSON.parse 会丢精度 → 先把长数字引成字符串
 export const parseBig = t => JSON.parse(t.replace(/("(?:id|instanceId|quesId)":\s*)(\d{15,})/g, '$1"$2"'));

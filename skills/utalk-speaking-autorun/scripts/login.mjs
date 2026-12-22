@@ -71,7 +71,7 @@ async function rpc(wsUrl, method, params = {}) {
 }
 
 function mintJwt(openId) {
-  const key = '<REDACTED_SECRET>';
+  const key = 'a824b379f126b8b7aa5e33dee83fb0a05aa7462c';
   const enc = o => Buffer.from(JSON.stringify(o)).toString('base64url');
   const head = enc({ typ: 'JWT', alg: 'HS256' });
   const body = enc({ open_id: openId, name: '', email: '', administrator: false, exp: Date.now() + 31536e6, iss: 'c4f772063dcfa98e9c50', aud: 'edx.unipus.cn' });

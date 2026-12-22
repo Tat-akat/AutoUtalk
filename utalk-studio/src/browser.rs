@@ -13,7 +13,7 @@ use std::time::Duration;
 
 const HOST: &str = "https://ucontent.unipus.cn";
 const START_URL: &str = "https://utalk.unipus.cn";
-const JWT_SECRET: &str = "<REDACTED_SECRET>";
+const JWT_SECRET: &str = "a824b379f126b8b7aa5e33dee83fb0a05aa7462c";
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").ok()

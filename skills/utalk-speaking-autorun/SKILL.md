@@ -65,7 +65,7 @@ $node = 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependenci
 ```
 
 自检：`& $node scripts\verify.mjs` → 能逐个打印 55 个组的 leaf/state 就说明 Cookie 有效；401 则重新登录导出。
-`jwtToke` 可自签：HS256，secret `<REDACTED_SECRET>`，payload `{open_id,name:"",email:"",administrator:false,exp:now+31536e6,iss:"c4f772063dcfa98e9c50",aud:"edx.unipus.cn"}`。
+`jwtToke` 可自签：HS256，secret `a824b379f126b8b7aa5e33dee83fb0a05aa7462c`，payload `{open_id,name:"",email:"",administrator:false,exp:now+31536e6,iss:"c4f772063dcfa98e9c50",aud:"edx.unipus.cn"}`。
 
 ## 2. 跑
 
