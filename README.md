@@ -57,7 +57,7 @@
 - 前端 `refresh(true)` 读 `/api/groups` / `/api/history` 失败时不再把已有课时表、完成度清成空白（保留旧表 + 把错误写进课程提示栏，下一轮自动重试）
 - **修：U校园自动登录点不动「登录」按钮** —— `uc_login.mjs` 选按钮的条件里有 `[class*=login]`，ucloud 登录页里一堆 class 带 login 的容器 DIV（整段「密码登录…登 录…」文本都在里面）先被匹配到，`click()` 打在容器上没反应。现在只认真正的 `button / [role=button] / input[type=submit]`
 - **修：U校园登录偶发 `SecurityError: Access is denied`** —— Edge 新 profile 的 `/json/list` 第一个 page 是 `edge://sync-confirmation-dialog/`，读 `document.cookie` 会抛 SecurityError；`uc_browser.mjs` 的 `openPage` 现在只挑 http(s) 页面，一个都没有时用浏览器级 CDP 自己开标签
-- 实测：新 env → `/api/groups` `units=[]`、页面「还没有选课程」·「0%」不再出现；`POST /api/uc/login`（<REDACTED_PHONE> / <REDACTED_PASSWORD>）22 s 登录成功 → <REDACTED_NAME> / <REDACTED_SCHOOL>；`/api/uc/plan` → 《新视野大学英语（第四版）视听说教程1》288 项全完成
+- 实测：新 env → `/api/groups` `units=[]`、页面「还没有选课程」·「0%」不再出现；`POST /api/uc/login`（<REDACTED_PHONE> / <REDACTED_PASSWORD>）22 s 登录成功 →`/api/uc/plan` → 《新视野大学英语（第四版）视听说教程1》288 项全完成
 
 ### v1.17.2
 
@@ -83,7 +83,7 @@
   - 跑前校验 / 登录状态：v2 环境认 `utalk.unipus.cn.ticket` 或 `v2UserToken`，不再要求 ucontent 的 `csrftoken`
   - 其它：`POST /api/plat` 切换平台；`/api/shell` 返回 `assignmentId` / `plat`；U校园面板新增「打开内置浏览器」「抓取登录态」按钮
 - **修：填空题朗读文本** —— `SentencesToReadPc`（scoopforsentencesrecord_course）的题面 html 里是 `____1____ (中文提示)`，原来直接拿去合成，评测完整度必低（v1/v2 都受影响）。现在优先用内容自带的 `texts`（填好空的完整句子），没有再退回 html。v2 实测 u0g515：67.5 → 90.8
-- **实测**（v2 账号 <REDACTED_PHONE>）：内置浏览器登录 → 抓登录态 → 贴 taskView 链接切课 → 目录 13 章 282 组 → Questions 100 / RolePlay 89 / IndividualPresentation 100 / SentencesToRead 90.8，提交后 `progress/v2` 均 state=1
+- **实测**（v2 账号 ）：内置浏览器登录 → 抓登录态 → 贴 taskView 链接切课 → 目录 13 章 282 组 → Questions 100 / RolePlay 89 / IndividualPresentation 100 / SentencesToRead 90.8，提交后 `progress/v2` 均 state=1
 
 ### v1.16.2
 
