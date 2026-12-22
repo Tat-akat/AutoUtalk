@@ -787,7 +787,16 @@ async function refresh(reset){
   const st=await api('/api/login/status?env='+curEnv());
   S.logged=!!st.logged;S.busy=!!st.busy;S.expire=st.expire||0;S.utalk=!!st.utalk;S.v2=!!st.v2;
   $('loginInfo').textContent=S.logged?('已登录'+(S.expire?(' · 到期 '+new Date(S.expire*1000).toLocaleDateString()):'')):(S.busy?('等待登录… '+(st.msg||'')):(st.msg||'未登录'));
-  if(reset){const g=await api('/api/groups?env='+curEnv());units=g.units||[];render();const h=await api('/api/history?env='+curEnv());renderHist(h.rows||[]);since=0}
+  if(reset){
+    const g=await api('/api/groups?env='+curEnv());
+    // 接口失败时保留上一次的课时表（以前直接 units=g.units||[] 会把完成度/列表一起清成空白）
+    if(g&&g.ok!==false)units=g.units||[];
+    else courseMsg((g&&g.error)||'读课时表失败，稍后自动重试');
+    render();
+    const h=await api('/api/history?env='+curEnv());
+    if(h&&h.ok!==false)renderHist(h.rows||[]);
+    since=0;
+  }
   const l=await api('/api/log?env='+curEnv()+'&since='+since);
   if(l.lines&&l.lines.length){$('log').textContent+=(l.lines.join('\n')+'\n');since=l.total;$('log').scrollTop=$('log').scrollHeight;parse(l.lines)}
   const p=$('state');
@@ -863,7 +872,7 @@ function render(){
     html+=`<div class="unitT${uclosed?' closed':''}"><div class="trow" onclick="toggleTree('${uk}')" title="点一下展开 / 收起这一章"><span class="tw">▾</span><span class="ttl">第${cnNum(ui+1)}章 · ${u.caption||u.id}</span><span class="cnt">${uDone}/${uTotal}</span><button class="uchip" onclick="event.stopPropagation();run({unit:'${u.id}'})" title="直接跑这一章（重刷模式开启时，这一章已完成的也会重做）">跑本章</button></div><div class="kids">${kids}</div></div>`;
   });
   $('list').innerHTML=html||'<div class="empty">还没有课时表。先在上面完成「打开内置浏览器 → 抓取登录态」，程序会自动把课程目录拉下来。</div>';
-  $('progTxt').textContent=total?('已完成 '+done+' / '+total):'—';
+  $('progTxt').textContent=total?('已完成 '+done+' / '+total):'还没有选课程';
   $('progPct').textContent=total?(Math.round(done/total*100)+'%'):'—';
   $('progBar').style.width=total?(done/total*100)+'%':'0';
 }

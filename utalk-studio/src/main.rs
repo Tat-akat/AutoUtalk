@@ -462,7 +462,8 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                             if let Some(gs) = n.get("groups").and_then(|c| c.as_array()) {
                                 for g in gs {
                                     let gid = g.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                                    if gid.is_empty() { return; }
+                                    // 空 id 的组直接跳过（以前这里是 return，会把整个请求挂死、不回任何响应）
+                                    if gid.is_empty() { continue; }
                                     groups.push(json!({
                                         "gid": gid,
                                         "name": g.get("name").cloned().unwrap_or(Value::Null),

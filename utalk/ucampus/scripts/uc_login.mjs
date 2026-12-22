@@ -25,7 +25,7 @@ const LOGIN_URL = 'https://ucloud.unipus.cn/portal/sso/login';
 const READ_JWT = `(() => {
   let jwt = '';
   try { const s = JSON.parse(localStorage.getItem('PORTAL_STATE_PERSISTENT') || '{}'); jwt = (s.tokenInfo && s.tokenInfo.jwt) || ''; } catch (e) {}
-  if (!jwt) { const m = document.cookie.match(/(?:^|;\\s*)jwt=([^;]+)/); if (m) jwt = decodeURIComponent(m[1]); }
+  if (!jwt) { try { const m = document.cookie.match(/(?:^|;\\s*)jwt=([^;]+)/); if (m) jwt = decodeURIComponent(m[1]); } catch (e) {} }
   return { jwt, url: location.href, hasForm: !!document.querySelector('#username') };
 })()`;
 
@@ -41,7 +41,9 @@ const FILL = `(u, p) => {
   set(uEl, u); set(pEl, p);
   const ag = document.querySelector('#agreement');
   if (ag && !ag.checked) ag.click();
-  const btn = [...document.querySelectorAll('button, .login-btn, [class*=login]')].find(b => /登\\s*录|log\\s*in/i.test(b.textContent || ''));
+  // 只认真按钮：ucloud 登录页里一堆 class 带 login 的 DIV（"密码登录…登 录…"整段文字都在里面），
+  // 以前 [class*=login] 先匹配到它们，click() 打在容器上什么也不发生 → 永远登不进去。
+  const btn = [...document.querySelectorAll('button, [role=button], input[type=submit]')].find(b => /登\\s*录|log\\s*in/i.test(b.textContent || b.value || ''));
   if (btn) { btn.click(); return 'clicked'; }
   const form = uEl.closest('form');
   if (form) { form.requestSubmit ? form.requestSubmit() : form.submit(); return 'submitted'; }

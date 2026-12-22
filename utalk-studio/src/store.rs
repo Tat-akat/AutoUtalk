@@ -65,12 +65,10 @@ pub fn create(root: &Path, name: &str) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir.join("results"))?;
     let cfg = serde_json::to_string_pretty(&json!({ "name": name, "created": now() })).unwrap_or_default();
     let _ = fs::write(dir.join("config.json"), cfg);
-    if let Ok(m) = fs::read(root.join("mcq_answers.json")) {
-        let _ = fs::write(dir.join("mcq_answers.json"), m);
-    }
-    if let Ok(c) = fs::read(root.join("catalog.json")) {
-        let _ = fs::write(dir.join("catalog.json"), c);
-    }
+    // 新环境不再复制根目录的 catalog.json / mcq_answers.json：
+    // 那份 catalog 只是打包时留下的演示目录（四级口语 55 组），新账号一进来就顶着它显示
+    //「已完成 0 / 55 · 0%」，看起来像"完成度和历史都是空的"。真正的目录在登录、选了课程后
+    // 由 course::fetch / fetch_v2 抓回来写进 env/catalog.json。
     Ok(dir)
 }
 
@@ -164,11 +162,11 @@ pub fn import_report(env: &Path) {
     let _ = fs::remove_file(&p);
 }
 
-/// 目录：优先环境自己的 catalog.json（autorun 写出的规范形态），
-/// 否则回退到根目录的原始 catalog.json 并归一化成 [{id,name,nodes:[{name,id,groups:[{id,name,tab,base}]}]}]
-pub fn catalog(env: &Path, root: &Path) -> Vec<Value> {
+/// 目录：读环境自己的 catalog.json 并归一化成 [{id,name,nodes:[{name,id,groups:[{id,name,tab,base}]}]}]
+/// （不再回退根目录的演示 catalog.json——那会让没选过课程的账号显示一份假目录）
+pub fn catalog(env: &Path, _root: &Path) -> Vec<Value> {
     let read = |p: PathBuf| fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    let raw = read(env.join("catalog.json")).or_else(|| read(root.join("catalog.json")));
+    let raw = read(env.join("catalog.json"));
     match raw {
         Some(Value::Array(a)) => a,
         Some(v) => {

@@ -450,9 +450,11 @@ pub fn fetch(env: &Path, cid: &str, class_id: &str) -> Result<(Vec<Value>, Strin
 }
 
 /// 读环境目录；兼容旧格式（裸数组）与 autorun 写出的 {courseId,units}
-pub fn units(env: &Path, root: &Path) -> Vec<Value> {
+/// 只读环境自己的 catalog.json：根目录那份是打包残留的演示目录（四级口语 55 组），
+/// 回退到它会让新账号一打开就看到一份不属于自己的课时表。
+pub fn units(env: &Path, _root: &Path) -> Vec<Value> {
     let read = |p: std::path::PathBuf| fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    let v = read(env.join("catalog.json")).or_else(|| read(root.join("catalog.json")));
+    let v = read(env.join("catalog.json"));
     match v {
         Some(Value::Array(a)) => a,
         Some(o) => o.get("units").and_then(|u| u.as_array()).cloned()

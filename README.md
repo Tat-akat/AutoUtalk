@@ -50,6 +50,15 @@
 
 ## 更新日志
 
+### v1.17.3
+
+- **修：新建账号一打开就是「已完成 0 / 55 · 完成度 0%」、历史记录空白** —— 新建 env 时 `store::create` 会把打包目录里的演示 `catalog.json`（四级口语 55 组）复制进新环境，而且 `store::catalog` / `course::units` 读不到还会回退到根目录那份演示目录：没选过课程的账号于是顶着一份不属于自己的课时表。现在 `store::create` 不再复制 `catalog.json` / `mcq_answers.json`，`store::catalog` 与 `course::units` 也不再回退根目录，只认 env 自己的 catalog（登录后选课程时由 `course::fetch` / `fetch_v2` 写进来）
+- 没有课时表时完成度显示「还没有选课程」，不再拿演示目录算 0%；`/api/groups` 遇到空 id 的组以前 `return` 会直接丢响应把请求挂死 → 改 `continue`
+- 前端 `refresh(true)` 读 `/api/groups` / `/api/history` 失败时不再把已有课时表、完成度清成空白（保留旧表 + 把错误写进课程提示栏，下一轮自动重试）
+- **修：U校园自动登录点不动「登录」按钮** —— `uc_login.mjs` 选按钮的条件里有 `[class*=login]`，ucloud 登录页里一堆 class 带 login 的容器 DIV（整段「密码登录…登 录…」文本都在里面）先被匹配到，`click()` 打在容器上没反应。现在只认真正的 `button / [role=button] / input[type=submit]`
+- **修：U校园登录偶发 `SecurityError: Access is denied`** —— Edge 新 profile 的 `/json/list` 第一个 page 是 `edge://sync-confirmation-dialog/`，读 `document.cookie` 会抛 SecurityError；`uc_browser.mjs` 的 `openPage` 现在只挑 http(s) 页面，一个都没有时用浏览器级 CDP 自己开标签
+- 实测：新 env → `/api/groups` `units=[]`、页面「还没有选课程」·「0%」不再出现；`POST /api/uc/login`（<REDACTED_PHONE> / <REDACTED_PASSWORD>）22 s 登录成功 → <REDACTED_NAME> / <REDACTED_SCHOOL>；`/api/uc/plan` → 《新视野大学英语（第四版）视听说教程1》288 项全完成
+
 ### v1.17.2
 
 - **修：没装 ffmpeg 的电脑语音题报 `ERROR spawnSync ffmpeg ENOENT`** —— Windows 内置 SAPI 合成出来的本来就是 16 kHz / 单声道 / 16-bit WAV，clio 要的 PCM 只要把 WAV 头切掉就是。`tts_eval.mjs` 新增 `wavToPcm16k()` 纯 JS 解码（实测与 ffmpeg 输出逐字节一致），先走内置解码，只有非 PCM16（mp3 / float / 非常规 WAV）才去找 ffmpeg；SAPI 语音不再依赖 ffmpeg

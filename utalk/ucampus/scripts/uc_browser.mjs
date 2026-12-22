@@ -71,13 +71,28 @@ export class CDP {
   close() { try { this.ws.close(); } catch { } }
 }
 
-/// 连到第一个页面（优先匹配关键字）
+/// 连到第一个页面（优先匹配关键字）。
+/// 注意：Edge 新 profile 会先冒出一个 edge://sync-confirmation-dialog/ 之类的内部页，
+/// 它排在 /json/list 第一位、且 document.cookie 会抛 SecurityError（Access is denied）。
+/// 以前直接挑第一个 type==='page' 就撞上它，登录脚本一上来就 "页面 JS 异常：SecurityError"。
+/// 现在只挑 http(s) 页面；一个都没有时自己开一个空白标签。
 export async function openPage(port, match = '') {
-  const pages = await listPages(port);
-  const page = pages.find(p => p.type === 'page' && match && (p.url.includes(match) || (p.title || '').includes(match)))
-    || pages.find(p => p.type === 'page');
-  if (!page) throw new Error('浏览器里没有标签页');
-  return { c: await CDP.connect(page.webSocketDebuggerUrl), page };
+  const okPage = p => p.type === 'page' && /^https?:/i.test(p.url || '');
+  const pages = (await listPages(port)).filter(okPage);
+  const page = (match && pages.find(p => p.url.includes(match) || (p.title || '').includes(match))) || pages[0];
+  if (page) return { c: await CDP.connect(page.webSocketDebuggerUrl), page };
+  // 只有浏览器内部页（edge://…）时，用浏览器级 CDP 自己开一个标签
+  const ver = await browserVersion(port);
+  if (!ver || !ver.webSocketDebuggerUrl) throw new Error('浏览器里没有标签页');
+  const bc = await CDP.connect(ver.webSocketDebuggerUrl);
+  let tid = '';
+  try { tid = (await bc.send('Target.createTarget', { url: 'about:blank' })).targetId; } finally { bc.close(); }
+  for (let i = 0; i < 25; i++) {
+    const p2 = (await listPages(port)).find(p => p.id === tid && p.webSocketDebuggerUrl);
+    if (p2) return { c: await CDP.connect(p2.webSocketDebuggerUrl), page: p2 };
+    await sleep(200);
+  }
+  throw new Error('浏览器里没有标签页');
 }
 
 /// SSO 登录页（sso.unipus.cn/sso/login）的密码登录表单：填账号密码 + 勾协议 + 点登录
