@@ -57,7 +57,7 @@
 - 前端 `refresh(true)` 读 `/api/groups` / `/api/history` 失败时不再把已有课时表、完成度清成空白（保留旧表 + 把错误写进课程提示栏，下一轮自动重试）
 - **修：U校园自动登录点不动「登录」按钮** —— `uc_login.mjs` 选按钮的条件里有 `[class*=login]`，ucloud 登录页里一堆 class 带 login 的容器 DIV（整段「密码登录…登 录…」文本都在里面）先被匹配到，`click()` 打在容器上没反应。现在只认真正的 `button / [role=button] / input[type=submit]`
 - **修：U校园登录偶发 `SecurityError: Access is denied`** —— Edge 新 profile 的 `/json/list` 第一个 page 是 `edge://sync-confirmation-dialog/`，读 `document.cookie` 会抛 SecurityError；`uc_browser.mjs` 的 `openPage` 现在只挑 http(s) 页面，一个都没有时用浏览器级 CDP 自己开标签
-- 实测：新 env → `/api/groups` `units=[]`、页面「还没有选课程」·「0%」不再出现；`POST /api/uc/login`（<REDACTED_PHONE> / <REDACTED_PASSWORD>）22 s 登录成功 →`/api/uc/plan` → 《新视野大学英语（第四版）视听说教程1》288 项全完成
+- 实测：新 env → `/api/groups` `units=[]`、页面「还没有选课程」·「0%」不再出现；`POST /api/uc/login`22 s 登录成功 →`/api/uc/plan` → 《新视野大学英语（第四版）视听说教程1》288 项全完成
 
 ### v1.17.2
 
