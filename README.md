@@ -50,6 +50,14 @@
 
 ## 更新日志
 
+### v1.17.1
+
+- **修：部分电脑「检查更新」报 `curl: (35) schannel: … CRYPT_E_NO_REVOCATION_CHECK`** —— Windows 的 Schannel 会做证书吊销检查（CRL / OCSP），校园网 / 公司代理 / CRL 缓存过期时这一步失败，curl 直接报错。现在所有 curl 调用（查更新、测速、探文件大小、下载）都加 `--ssl-no-revoke`：跳过吊销检查，证书链和域名照常校验
+- **修：升级脚本里的等待全部失效** —— `apply.bat` 用 `timeout /t N /nobreak` 当时延，但脚本是用隐藏的 `cmd /C` 起的、标准输入是 NUL，`timeout.exe` 会立刻报 “Input redirection is not supported” 退出：`timeout /t 1` 的轮询变成空转（`tries` 几毫秒就数完），`timeout /t 4` 变成 0.2 秒，新版本才启动 0.26 秒就去 `curl /api/health` → apply.log 里那条 `health FAILED` 是误报。改用 `ping -n 2 127.0.0.1 >nul` 延时，并把健康检查改成真正的重试循环（最多 30 次 × 1 秒，成功记 `health ok (after Ns)`）
+- **服务端自愈**：tiny_http 的 accept 线程一旦 accept 出错就退出，`incoming_requests()` 随之结束 → main 返回 → 进程静默退出（日志全无、浏览器标签一直转圈）。现在主循环改用 `recv()`，遇到错误就重建监听器（重绑带 40 次重试）并写日志，不再无声消失
+- **启动日志加入访问记录**：`utalk\studio.log` 里记下监听后前 3 条请求（方法 / 路径 / 第几毫秒）；若 15 秒内一条请求都没有，用裸 TCP 自检一次 `/api/health` 并再开一次浏览器（兜底），记 `watchdog: …`。下次再遇到「更新完一直转圈」，看 `studio.log` + `apply.log` 就能分清是没起来、没绑定、还是没请求
+- 实测（v1.17.1 起 → 更新到 v1.17.0 包）：`old process gone after 1s` → `xcopy ok` → `started new version` → `health ok (after 1s)`，无残留 cmd 窗口
+
 ### v1.17.0
 
 - **新平台：Utalk v2（新版）** —— 顶栏平台下拉变成三选：`Utalk 口语课` / `Utalk v2（新版）` / `U校园 视听说`；「打开内置浏览器」按所选平台打对应的登录地址（v2 → `https://utalk.unipus.cn/v2/pc`，U校园 → ucloud 登录页）

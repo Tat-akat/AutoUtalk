@@ -56,7 +56,7 @@ const GH_MIRRORS: &[(&str, &str)] = &[
 fn probe_mirror(asset: &str, prefix: &str, name: &str) -> (String, String, f64) {
     let u = format!("{}{}", prefix, asset);
     let out = std::process::Command::new("curl.exe")
-        .args(["-sSL", "--max-time", "6", "-r", "0-131071", "-o", "NUL",
+        .args(["-sSL", "--ssl-no-revoke", "--max-time", "6", "-r", "0-131071", "-o", "NUL",
             "-w", "%{http_code} %{speed_download} %{size_download}",
             "-H", "User-Agent: AutoUtalk", &u])
         .output();
@@ -77,7 +77,7 @@ fn probe_mirror(asset: &str, prefix: &str, name: &str) -> (String, String, f64) 
 
 fn head_size(url: &str) -> u64 {
     let out = std::process::Command::new("curl.exe")
-        .args(["-sSIL", "--max-time", "25", url]).output();
+        .args(["-sSIL", "--ssl-no-revoke", "--max-time", "25", url]).output();
     let mut total = 0u64;
     if let Ok(o) = out {
         for line in String::from_utf8_lossy(&o.stdout).lines() {
@@ -186,6 +186,37 @@ fn uc_session(home: &std::path::Path) -> Value {
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .unwrap_or_else(|| json!({}))
 }
+/// 启动日志写文件（utalk\studio.log），超过 400 KB 先删掉重来。
+fn logline(logfile: &std::path::Path, msg: &str) {
+    use std::io::Write;
+    if let Ok(m) = std::fs::metadata(logfile) { if m.len() > 400_000 { let _ = std::fs::remove_file(logfile); } }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(logfile) {
+        let _ = writeln!(f, "{} {}", store::now(), msg);
+    }
+}
+/// 总请求数（看门狗用来判断「启动后有没有浏览器来访问过」）。
+static REQS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 自检：裸 TcpStream 请求一次 /api/health（不依赖 curl），返回一行结论供日志用。
+fn self_health(port: u16) -> String {
+    use std::io::{Read, Write};
+    let addr: std::net::SocketAddr = match format!("127.0.0.1:{port}").parse() {
+        Ok(a) => a,
+        Err(e) => return format!("bad addr: {e}"),
+    };
+    match std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3)) {
+        Ok(mut s) => {
+            let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+            let _ = s.write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+            let mut buf = [0u8; 512];
+            match s.read(&mut buf) {
+                Ok(n) if n > 0 => format!("responded: {}", String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").trim()),
+                Ok(_) => "connected but empty response".to_string(),
+                Err(e) => format!("connected, read error: {e}"),
+            }
+        }
+        Err(e) => format!("connect failed: {e}"),
+    }
+}
 
 fn main() {
     let mut port: u16 = 8790;
@@ -208,13 +239,7 @@ fn main() {
     let addr = format!("127.0.0.1:{port}");
     // 启动日志：更新重启后如果新进程没起来 / 端口被占，这里会有记录（utalk\studio.log）
     let logfile = utalk.join("studio.log");
-    let logit = |msg: &str| {
-        use std::io::Write;
-        if let Ok(m) = std::fs::metadata(&logfile) { if m.len() > 400_000 { let _ = std::fs::remove_file(&logfile); } }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&logfile) {
-            let _ = writeln!(f, "{} {}", store::now(), msg);
-        }
-    };
+    let logit = |msg: &str| logline(&logfile, msg);
     logit(&format!("boot v{VERSION} pid={} port={port} utalk={}", std::process::id(), utalk.display()));
     // 旧进程刚退出时端口/句柄可能还没完全释放：最多重试 40 次（约 20 秒），每次失败都记日志
     let mut srv = None;
@@ -224,10 +249,11 @@ fn main() {
             Err(e) => { logit(&format!("bind {addr} failed ({attempt}/40): {e}")); std::thread::sleep(std::time::Duration::from_millis(500)); }
         }
     }
-    let server = match srv {
+    let mut server = match srv {
         Some(s) => s,
         None => { logit(&format!("bind {addr} failed after 40 tries, exit")); eprintln!("端口 {port} 起不来"); std::process::exit(1); }
     };
+    let t_listen = std::time::Instant::now();
     logit(&format!("listening {addr}, opening browser"));
     println!("Utalk Studio → http://{addr}");
     println!("数据目录: {}", utalk.display());
@@ -237,10 +263,51 @@ fn main() {
         Err(e) => logit(&format!("open_browser {url0} err: {e}")),
     }
 
-    for req in server.incoming_requests() {
+    // 看门狗：正常浏览器 1 秒内就会来请求。15 秒一条请求都没有 → 记下自检结果并再开一次浏览器（兜底）。
+    {
+        let lf = logfile.clone(); let url1 = url0.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            let n = REQS.load(std::sync::atomic::Ordering::Relaxed);
+            if n == 0 {
+                logline(&lf, &format!("watchdog: 0 requests in 15s; self-probe {} ; reopening browser", self_health(port)));
+                let _ = open_browser(&url1);
+                logline(&lf, &format!("watchdog: reopened {url1}"));
+            } else {
+                logline(&lf, &format!("watchdog: ok, {n} requests in 15s"));
+            }
+        });
+    }
+
+    // 主循环：用 recv() 而不是 incoming_requests()。tiny_http 的 accept 线程遇到 accept 错误会直接退出，
+    // incoming_requests() 随之结束（for 结束 → main 返回 → 进程静默退出，端口还占着）。这里拿到 Err 就重建监听器。
+    loop {
+        let req = match server.recv() {
+            Ok(r) => r,
+            Err(e) => {
+                logit(&format!("server recv error: {e} — rebuilding listener"));
+                drop(server);
+                let mut again = None;
+                for attempt in 1..=40u32 {
+                    match Server::http(&addr) {
+                        Ok(s) => { again = Some(s); break; }
+                        Err(e2) => { logit(&format!("rebind {addr} failed ({attempt}/40): {e2}")); std::thread::sleep(std::time::Duration::from_millis(500)); }
+                    }
+                }
+                match again {
+                    Some(s) => { server = s; logit(&format!("rebound {addr}")); continue; }
+                    None => { logit("rebind failed after 40 tries, exit"); std::process::exit(1); }
+                }
+            }
+        };
+        let n = REQS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let m0 = req.method().as_str().to_string();
         let utalk2 = utalk.clone(); let runs2 = runs.clone(); let lb2 = login_busy.clone(); let lm2 = login_msg.clone();
         let base2 = base.clone();
         let path0 = req.url().to_string();
+        if n <= 3 {
+            logit(&format!("req#{n} {m0} {path0} +{}ms", t_listen.elapsed().as_millis()));
+        }
         std::thread::spawn(move || {
             let t0 = std::time::Instant::now();
             serve(req, utalk2.clone(), runs2, lb2, lm2, port, base2);
@@ -609,7 +676,7 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
             }
             (Method::Get, "/api/update/check") => {
                 let out = std::process::Command::new("curl.exe")
-                    .args(["-sSL", "--max-time", "25", "-H", "Accept: application/vnd.github+json",
+                    .args(["-sSL", "--ssl-no-revoke", "--max-time", "25", "-H", "Accept: application/vnd.github+json",
                         "-H", "User-Agent: AutoUtalk", &format!("https://api.github.com/repos/{REPO}/releases/latest")])
                     .output();
                 match out {
@@ -688,7 +755,7 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                         } else { String::from("下载源") };
                         upd_set(|s| { s.total = total; s.got = 0; s.pct = 0.0; s.stage = format!("{}，正在从 {} 下载…", head, mname); });
                         let child = std::process::Command::new("curl.exe")
-                            .args(["-sSL", "--retry", "2", "--retry-delay", "2", "--max-time", "1800",
+                            .args(["-sSL", "--ssl-no-revoke", "--retry", "2", "--retry-delay", "2", "--max-time", "1800",
                                 "-H", "User-Agent: AutoUtalk", "-o", &zip.to_string_lossy(), murl])
                             .spawn();
                         let mut child = match child {
@@ -745,7 +812,7 @@ fn serve(mut req: tiny_http::Request, utalk: PathBuf, runs: runner::Runs, login_
                     let bat = upd.join("apply.bat");
                     let log = upd.join("apply.log");
                     let script = format!(
-                        "@echo off\r\nchcp 65001 >nul\r\nset LOG=\"{log}\"\r\necho [%date% %time%] apply {tag} start (old pid {pid}, port {port}) >> %LOG%\r\nset /a tries=0\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" /NH 2>nul | find /I \"utalk-studio.exe\" >nul\r\nif errorlevel 1 goto go\r\nset /a tries+=1\r\nif %tries% GEQ 90 goto go\r\ntimeout /t 1 /nobreak >nul\r\ngoto wait\r\n:go\r\necho [%date% %time%] old process gone after %tries%s >> %LOG%\r\nif exist \"{dst}\\utalk-studio.exe\" copy /Y \"{dst}\\utalk-studio.exe\" \"{dst}\\utalk-studio.exe.bak\" >> %LOG% 2>&1\r\nxcopy /E /I /Y \"{src}\\*\" \"{dst}\\\" >> %LOG% 2>&1\r\nif errorlevel 1 (\r\n  echo [%date% %time%] xcopy FAILED >> %LOG%\r\n  start \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\n  exit /b 1\r\n)\r\necho [%date% %time%] xcopy ok >> %LOG%\r\nstart \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\necho [%date% %time%] started new version >> %LOG%\r\ntimeout /t 4 /nobreak >nul\r\ncurl.exe -s -f -m 4 -o nul http://127.0.0.1:{port}/api/health\r\nif errorlevel 1 goto bad\r\necho [%date% %time%] health ok >> %LOG%\r\ngoto done\r\n:bad\r\necho [%date% %time%] health FAILED (new exe not answering) >> %LOG%\r\n:done\r\ndel \"%~f0\"\r\nexit\r\n",
+                        "@echo off\r\nchcp 65001 >nul\r\nset LOG=\"{log}\"\r\necho [%date% %time%] apply {tag} start (old pid {pid}, port {port}) >> %LOG%\r\nset /a tries=0\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" /NH 2>nul | find /I \"utalk-studio.exe\" >nul\r\nif errorlevel 1 goto go\r\nset /a tries+=1\r\nif %tries% GEQ 90 goto go\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:go\r\necho [%date% %time%] old process gone after %tries%s >> %LOG%\r\nif exist \"{dst}\\utalk-studio.exe\" copy /Y \"{dst}\\utalk-studio.exe\" \"{dst}\\utalk-studio.exe.bak\" >> %LOG% 2>&1\r\nxcopy /E /I /Y \"{src}\\*\" \"{dst}\\\" >> %LOG% 2>&1\r\nif errorlevel 1 (\r\n  echo [%date% %time%] xcopy FAILED >> %LOG%\r\n  start \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\n  exit /b 1\r\n)\r\necho [%date% %time%] xcopy ok >> %LOG%\r\nstart \"\" /D \"{dst}\" \"{dst}\\utalk-studio.exe\" --port {port}\r\necho [%date% %time%] started new version >> %LOG%\r\nset /a hc=0\r\n:health\r\ncurl.exe -s -f -m 2 -o nul http://127.0.0.1:{port}/api/health\r\nif not errorlevel 1 goto hok\r\nset /a hc+=1\r\nif %hc% GEQ 30 goto hbad\r\nping -n 2 127.0.0.1 >nul\r\ngoto health\r\n:hok\r\necho [%date% %time%] health ok (after %hc%s) >> %LOG%\r\ngoto done\r\n:hbad\r\necho [%date% %time%] health FAILED (new exe not answering after 30s) >> %LOG%\r\n:done\r\ndel \"%~f0\"\r\nexit\r\n",
                         log = log.display(), tag = tag2, pid = std::process::id(), src = root.display(), dst = base2.display(), port = port2);
                     if std::fs::write(&bat, script).is_err() {
                         upd_set(|s| { s.busy = false; s.error = "写升级脚本失败（目录可能只读）".into(); s.stage = "失败".into(); });
