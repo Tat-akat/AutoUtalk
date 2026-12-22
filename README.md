@@ -50,6 +50,12 @@
 
 ## 更新日志
 
+### v1.17.2
+
+- **修：没装 ffmpeg 的电脑语音题报 `ERROR spawnSync ffmpeg ENOENT`** —— Windows 内置 SAPI 合成出来的本来就是 16 kHz / 单声道 / 16-bit WAV，clio 要的 PCM 只要把 WAV 头切掉就是。`tts_eval.mjs` 新增 `wavToPcm16k()` 纯 JS 解码（实测与 ffmpeg 输出逐字节一致），先走内置解码，只有非 PCM16（mp3 / float / 非常规 WAV）才去找 ffmpeg；SAPI 语音不再依赖 ffmpeg
+- 其它采样率（24k / 48k、立体声等）用线性插值重采样到 16k 单声道；确实需要 ffmpeg 却没有时，报错文案带上「装 ffmpeg / 放 utalk\bin\ / 设 UTALK_FFMPEG」三种修法
+- 开跑前的 `ffmpeg=` 自检改成提示：没有 ffmpeg 时记一行「ffmpeg 不可用 — 没关系：SAPI 语音走内置 WAV 解码，不需要 ffmpeg」，不再 `exit 2` 把整轮跑课打断
+
 ### v1.17.1
 
 - **修：部分电脑「检查更新」报 `curl: (35) schannel: … CRYPT_E_NO_REVOCATION_CHECK`** —— Windows 的 Schannel 会做证书吊销检查（CRL / OCSP），校园网 / 公司代理 / CRL 缓存过期时这一步失败，curl 直接报错。现在所有 curl 调用（查更新、测速、探文件大小、下载）都加 `--ssl-no-revoke`：跳过吊销检查，证书链和域名照常校验

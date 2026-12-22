@@ -437,11 +437,11 @@ async function runGroup(gid, meta, report) {
   const prevAll = prev && prev.results ? Object.fromEntries(prev.results.filter(r => r.recordUrl).map(r => [r.id, r])) : {};
   const keep = Object.fromEntries(Object.entries(prevAll).filter(([, r]) => (!opts.minScore || r.score >= opts.minScore) && (r.provider || 'mimo') === opts.tts));
   if (opts.noTts && jobs.some(j => !keep[j.id])) throw new Error(`${gid}: --no-tts given but results missing for ${jobs.filter(j => !keep[j.id]).map(j => j.id).join(',')}`);
-  // ffmpeg 是语音题的前置：开跑前先验一次，缺了直接给可操作的提示，而不是等第一题合成完才炸
+  // ffmpeg 只用于非 WAV 音频的转码；SAPI 的 16k WAV 由 Node 直接解（wavToPcm16k），没 ffmpeg 也能跑
   if (jobs.length && !opts.noTts && !ffmpegChecked) {
     ffmpegChecked = true;
     try { log(`ffmpeg=${ffmpegVersion()}  (${FFMPEG})`); }
-    catch (e) { log('ERROR ' + e.message); process.exit(2); }
+    catch (e) { log(`ffmpeg 不可用（${FFMPEG}）— 没关系：SAPI 语音走内置 WAV 解码，不需要 ffmpeg`); }
   }
   const resultsSoFar = [];
   const results = (await runJobs(jobs, {

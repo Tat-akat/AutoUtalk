@@ -72,18 +72,66 @@ function ttsCacheFile(text, voice, style, rate = 0, provider = PROVIDER) {
   return cachePath(cfg, text, { voice, style, rate });
 }
 
+// 纯 JS 把 WAV 转成 clio 要的 16 kHz / 单声道 / 16-bit LE PCM。
+// SAPI（sapi_tts.mjs）产出的就是 16k 单声道 16-bit → 这里零转码直接切出 data 块，
+// 没装 ffmpeg 也能跑语音题；其它采样率做线性插值重采样；非 PCM16（float/adpcm/mp3）返回 null 交给 ffmpeg。
+export function wavToPcm16k(buf) {
+  if (!buf || buf.length < 44) return null;
+  if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') return null;
+  let off = 12, fmt = null, dataStart = -1, dataSize = 0;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString('latin1', off, off + 4);
+    const size = buf.readUInt32LE(off + 4);
+    const body = off + 8;
+    if (id === 'fmt ' && size >= 16) {
+      fmt = { format: buf.readUInt16LE(body), channels: buf.readUInt16LE(body + 2), rate: buf.readUInt32LE(body + 4), bits: buf.readUInt16LE(body + 14) };
+    } else if (id === 'data') {
+      dataStart = body; dataSize = Math.min(size || (buf.length - body), buf.length - body); break;
+    }
+    off = body + size + (size % 2);
+  }
+  if (!fmt || dataStart < 0 || fmt.format !== 1 || fmt.bits !== 16 || !fmt.channels || !fmt.rate) return null;
+  const ch = fmt.channels, n = Math.floor(dataSize / 2 / ch);
+  if (n <= 0) return null;
+  const mono = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let c = 0; c < ch; c++) s += buf.readInt16LE(dataStart + (i * ch + c) * 2);
+    mono[i] = Math.max(-32768, Math.min(32767, Math.round(s / ch)));
+  }
+  if (fmt.rate === 16000) return Buffer.from(mono.buffer, mono.byteOffset, mono.byteLength);
+  const outN = Math.max(1, Math.round(n * 16000 / fmt.rate));
+  const out = Buffer.alloc(outN * 2);
+  for (let i = 0; i < outN; i++) {
+    const x = i * fmt.rate / 16000, i0 = Math.floor(x), i1 = Math.min(n - 1, i0 + 1), t = x - i0;
+    const v = i0 < n ? mono[i0] * (1 - t) + mono[i1] * t : 0;
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v))), i * 2);
+  }
+  return out;
+}
+
 export function toPcm16k(wav, name) {
   mkdirSync(TTS_DIR, { recursive: true });
   const h = name || createHash('sha1').update(wav).digest('hex').slice(0, 16);
   const wf = `${TTS_DIR}/${h}.wav`, pf = `${TTS_DIR}/${h}.pcm`;
   if (!existsSync(wf) || !existsSync(pf)) {
     if (!existsSync(wf)) writeFileSync(wf, wav);
-    try {
-      execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', wf, '-ac', '1', '-ar', '16000', '-sample_fmt', 's16', '-f', 's16le', pf], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
-    } catch (e) {
-      throw new Error(`ffmpeg 转码失败（当前使用：${FFMPEG}）：${e.stderr ? String(e.stderr).trim() : e.message}。${FFMPEG_HINT}`);
+    // 1) 纯 JS：WAV PCM16 → 16k 单声道（SAPI 默认走这条，不需要 ffmpeg）
+    const direct = wavToPcm16k(wav);
+    if (direct && direct.length >= 320) {
+      writeFileSync(pf, direct);
+    } else {
+      // 2) 其它格式（mp3 / 非 16-bit PCM / 非常规 WAV）才用 ffmpeg
+      try {
+        execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', wf, '-ac', '1', '-ar', '16000', '-sample_fmt', 's16', '-f', 's16le', pf], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
+      } catch (e) {
+        if (e && (e.code === 'ENOENT' || /ENOENT/.test(String(e.message)))) {
+          throw new Error(`音频转码需要 ffmpeg，但找不到（当前尝试：${FFMPEG}）。${FFMPEG_HINT} 注意：Windows 内置 SAPI 的 WAV 不需要 ffmpeg，换 SAPI 语音即可。`);
+        }
+        throw new Error(`ffmpeg 转码失败（当前使用：${FFMPEG}）：${e.stderr ? String(e.stderr).trim() : e.message}。${FFMPEG_HINT}`);
+      }
     }
-    if (!existsSync(pf) || statSync(pf).size < 320) throw new Error(`ffmpeg 没有产出有效 PCM（${pf}）。${FFMPEG_HINT}`);
+    if (!existsSync(pf) || statSync(pf).size < 320) throw new Error(`没有产出有效 PCM（${pf}）。${FFMPEG_HINT}`);
   }
   return { pcm: readFileSync(pf), pcmFile: pf, wavFile: wf };
 }
