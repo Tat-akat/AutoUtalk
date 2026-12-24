@@ -9,7 +9,12 @@
 //   node scripts/uc_run.mjs --groups 7374a4ea600251c,7190e54750124c9
 //   node scripts/uc_run.mjs --export               # 不提交，把整本书的题目 + 公开答案 + 我的作答导出成答案库
 //
-// 选项：--course <正则>  --limit N  --force（含已完成的组）  --delay 秒  --pace 秒  --home <目录>  --out <目录>
+//   node scripts/uc_run.mjs --link 'https://uai.unipus.cn/app/cmgt/course-management?tutorialName=新工科大学英语'   # 粘贴课程链接 → 选课 + 打印目录
+//   node scripts/uc_run.mjs --pick 2             # 从候选里按序号 / instanceId 选一本
+//   node scripts/uc_run.mjs --courses            # 只输出账号下的课程教材清单（JSON）
+//
+// 选项：--link <课程链接或教材名>  --pick <序号|instanceId>  --course <正则>  --clear-selection
+//       --limit N  --force（含已完成的组）  --delay 秒  --pace 秒  --home <目录>  --out <目录>
 //       --plan-json   只输出计划（JSON），给 Studio 用
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,13 +23,19 @@ import {
   loadSession, getUser, listCourses, unitStrategy, courseTree, flattenGroups,
   unitProgress, groupContent, revealedAnswers, submitGroup, markGroup, userModule, parseBig, decrypt,
 } from './uc_api.mjs';
+import { courseEntries, chooseTarget, saveSelection, clearSelection, describeEntries } from './uc_link.mjs';
 
 const args = process.argv.slice(2);
 const flag = n => args.includes(`--${n}`);
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
 const HOME = path.resolve(opt('home', process.env.UC_HOME || path.join(os.homedir(), '.ucampus-autorun')));
 const OUT = path.resolve(opt('out', process.env.UC_OUT || path.join(HOME, 'out')));
-const COURSE_RE = new RegExp(opt('course', '视听说'));
+const LINK = opt('link', '');
+const PICK = opt('pick', '');
+const COURSE = opt('course', '');
+// 只贴了链接、没给任何执行参数 → 只拉目录，不做题
+const RUN_FLAGS = ['all', 'dry', 'limit', 'unit', 'only', 'groups', 'export', 'force', 'plan-json', 'list', 'courses', 'delay', 'pace'];
+const LIST_ONLY = !!LINK && !RUN_FLAGS.some(flag);
 const UNIT_RE = opt('unit', '') ? new RegExp(opt('unit', ''), 'i') : null;
 const ONLY = opt('only', '') ? new RegExp(opt('only', '').split(',').map(x => x.trim()).filter(Boolean).join('|'), 'i') : null;
 const GROUPS = opt('groups', '') ? new Set(opt('groups', '').split(',').map(x => x.trim()).filter(Boolean)) : null;
@@ -175,17 +186,33 @@ async function main() {
   log(`账号：${ui ? `${ui.name} / ${ui.phone} / ${ui.schName || ui.school}` : '未知'}`);
 
   const courses = await listCourses(s);
-  const all = [];
-  for (const c of courses) for (const r of c.courseResourceList || []) all.push({ course: c, res: r });
-  if (flag('list')) {
-    log('\n课程：');
-    for (const { course, res } of all) log(`  ${course.name} › ${res.name} | resourceId=${res.id} instance=${res.instanceId} strategy=${res.strategyId} 进度 ${res.finishPointNum}/${res.totalPointNum}`);
+  const entries = courseEntries(courses);
+  const account = ui ? { name: ui.name, phone: ui.phone, school: ui.schName || ui.school } : null;
+  if (flag('clear-selection')) { clearSelection(HOME); log('已清除课程记忆'); }
+  if (flag('courses')) {
+    process.stdout.write(JSON.stringify({ ok: true, account, courses: entries }) + '\n');
+    return;
   }
-  const target = all.find(x => COURSE_RE.test(x.res.name)) || all[0];
-  if (!target) throw new Error('没有课程');
-  const { course, res } = target;
+  if (flag('list')) { log('\n课程：'); log(describeEntries(entries)); }
+  const chosen = chooseTarget(entries, { link: LINK, pick: PICK, course: COURSE, home: HOME });
+  if (!chosen.entry) {
+    const list = chosen.candidates.length ? chosen.candidates : entries;
+    if (PLAN_JSON) {
+      process.stdout.write(JSON.stringify({ ok: false, error: `${chosen.reason}：${LINK}`, candidates: list.map(x => ({ ...(x.entry || x), score: x.score || 0, why: x.why || '' })) }) + '\n');
+      return;
+    }
+    log(`\n${chosen.reason}：${LINK}`);
+    log('候选教材：');
+    log(describeEntries(list));
+    log('\n用 --pick <序号> 指定要用的教材。');
+    process.exit(2);
+  }
+  const e = chosen.entry;
+  const course = { id: e.courseId, name: e.courseName, classId: e.classId, className: e.className };
+  const res = { id: e.resId, strategyId: e.strategyId, instanceId: e.instanceId, name: e.book };
   const CID = res.instanceId;
-  log(`教材：${course.name} › ${res.name}`);
+  if (chosen.source === 'link' || chosen.source === 'pick' || chosen.source === 'course') saveSelection(HOME, e, { source: chosen.source, link: LINK || undefined });
+  log(`教材：${course.name} › ${res.name}（${chosen.reason}）`);
 
   const units = await unitStrategy(s, res);
   const tree = await courseTree(s, CID);
@@ -203,11 +230,24 @@ async function main() {
   log(`\n题型统计（共 ${groups.length} 组）`);
   for (const [k, v] of Object.entries(stat).sort((a, b) => b[1].total - a[1].total)) log(`  ${k.padEnd(44)} 总 ${String(v.total).padStart(3)}  已做 ${String(v.done).padStart(3)}  待做 ${String(v.todo).padStart(3)}`);
 
+  if (LIST_ONLY || flag('list')) {
+    log(`\n目录：${course.name} › ${res.name}`);
+    for (const u of units) {
+      const gs = groups.filter(g => g.unitId === u.unitId);
+      log(`  ${u.unitName}（${gs.length} 组，待做 ${gs.filter(g => !done(g)).length}）`);
+      for (const g of gs) log(`    ${done(g) ? '✓' : '·'} ${g.name} [${g.tab}|${g.base}] ${g.id}`);
+    }
+  }
+  if (LIST_ONLY) return;
+
   if (PLAN_JSON) {
     const planOut = {
       ok: true,
-      account: ui ? { name: ui.name, phone: ui.phone, school: ui.schName || ui.school } : null,
+      account,
       course: course.name, book: res.name, courseInstanceId: CID,
+      classId: e.classId, courseId: e.courseId, resourceId: e.resourceId, strategyId: e.strategyId,
+      selection: { source: chosen.source, reason: chosen.reason, link: LINK || null },
+      courses: entries.map(x => ({ ...x, selected: x.instanceId === CID })),
       total: groups.length, todo: groups.filter(g => !done(g)).length,
       stats: Object.entries(stat).map(([k, v]) => ({ type: k, ...v })).sort((a, b) => b.total - a.total),
       units: units.map(u => ({

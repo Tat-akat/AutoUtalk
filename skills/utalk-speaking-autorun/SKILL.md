@@ -43,13 +43,16 @@ TTS 默认走 **Windows 内置 SAPI**（零密钥、离线、约 1.2 s/句），
 ```powershell
 $node = 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
 # 工作目录：C:\Users\Administrator\Desktop\Workspace\utalk
-#   scripts\  ← 本 skill 的 scripts/（utalk_api / clio_eval / tts_eval / sapi_tts / autorun / verify / log_summary / server / mimo_key / test_extension）
+#   src\       ← 主流程与模块（utalk_api / clio_eval / tts_eval / tts_provider / sapi_tts / autorun / ai / login / verify / mimo_key / paths）
+#   console\   ← 本地控制台（server.mjs + server.html、studio.mjs + studio.html）
+#   config\    ← 随包默认配置（ai.example.json / tts.example.json / mcq_answers.json 种子）
+#   tools\     ← 小工具（bsearch / log_summary / tts_test / sapi_test / test_extension）
 #   extension\ ← MV3 悬浮面板插件
 #   cookies.json  catalog.json  survey\<gid>.json  results\<gid>.json  tts\  run_report.json
 ```
 
 - ffmpeg：`C:\Users\Administrator\Tools\shotcut\ffmpeg.exe`（写死在 `tts_eval.mjs` 顶部，换机器改常量）
-- SAPI：只需 PowerShell 的 `System.Speech`（Windows 自带）。已装语音：`Microsoft Zira Desktop`（en-US 女，默认）、`Microsoft David Desktop`（en-US 男）、`Microsoft Huihui Desktop`（zh-CN）。查/换：`& $node scripts\sapi_tts.mjs --list`，或 `--voice "Microsoft David Desktop"`
+- SAPI：只需 PowerShell 的 `System.Speech`（Windows 自带）。已装语音：`Microsoft Zira Desktop`（en-US 女，默认）、`Microsoft David Desktop`（en-US 男）、`Microsoft Huihui Desktop`（zh-CN）。查/换：`& $node src\sapi_tts.mjs --list`，或 `--voice "Microsoft David Desktop"`
 - MiMo（可选）：`--tts mimo` 时环境变量 `XIAOMI_API_KEY` 优先，否则 `mimo_key.mjs` 读 `C:\Users\Administrator\.dsh\.credentials.yaml` 的 `refs:` 段
 - Node 24（自带 fetch / WebSocket），无需 npm 依赖
 
@@ -64,18 +67,18 @@ $node = 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependenci
   "openId": "<REDACTED_OPENID>", "userId": <REDACTED_USERID> }
 ```
 
-自检：`& $node scripts\verify.mjs` → 能逐个打印 55 个组的 leaf/state 就说明 Cookie 有效；401 则重新登录导出。
+自检：`& $node src\verify.mjs` → 能逐个打印 55 个组的 leaf/state 就说明 Cookie 有效；401 则重新登录导出。
 `jwtToke` 可自签：HS256，secret `a824b379f126b8b7aa5e33dee83fb0a05aa7462c`，payload `{open_id,name:"",email:"",administrator:false,exp:now+31536e6,iss:"c4f772063dcfa98e9c50",aud:"edx.unipus.cn"}`。
 
 ## 2. 跑
 
 ```powershell
-& $node scripts\autorun.mjs --list                      # 全部课时组清单（tab_type / base / 名称）
-& $node scripts\autorun.mjs --groups u3g17 --dry        # 只看计划：题数、offset、qid、页/组件
-& $node scripts\autorun.mjs --unit u3                   # 跑某一章
-& $node scripts\autorun.mjs                             # 全量：task + 纯内容
-& $node scripts\autorun.mjs --pure-only                 # 只标记学习目标/视频
-& $node scripts\autorun.mjs --groups u5g42 --force      # 重做（默认跳过已通过组）
+& $node src\autorun.mjs --list                      # 全部课时组清单（tab_type / base / 名称）
+& $node src\autorun.mjs --groups u3g17 --dry        # 只看计划：题数、offset、qid、页/组件
+& $node src\autorun.mjs --unit u3                   # 跑某一章
+& $node src\autorun.mjs                             # 全量：task + 纯内容
+& $node src\autorun.mjs --pure-only                 # 只标记学习目标/视频
+& $node src\autorun.mjs --groups u5g42 --force      # 重做（默认跳过已通过组）
 ```
 
 参数：`--dry --no-submit --no-tts --force --pure-only --no-pure --list --tts sapi|mimo --voice "Microsoft Zira Desktop" --rate 0 --style "…" --role A|B --mcq mcq_answers.json --min-score 85 --no-ai --ai-model <m> --ai-base <url>`（`--no-tts` 复用 `results/<gid>.json` 里已有分数直接提交）。
@@ -89,7 +92,7 @@ SAPI 合成一句到 WAV 约 1.2 s；低于 `--min-score`（默认 85）会用 `
 **本地控制台**（零依赖 HTTP 服务，`http://127.0.0.1:8787`）：
 
 ```powershell
-& $node scripts\server.mjs 8787      # 或双击 scripts\start-console.bat（会顺手打开页面）
+& $node console\server.mjs 8787      # 或双击 console\start-console.bat（会顺手打开页面）
 ```
 
 页面：左侧课时清单（✓/○、tab、组均分、单组「跑」），顶部「全部未完成 / 跑当前组 / 跑当前章」，右侧实时日志（SSE）。接口：`/api/health`、`/api/groups`、`/api/run/status`、`/api/events`、`POST /api/run {groups|unit|all, force, pureOnly, dry, tts}`、`POST /api/stop`。串行执行，同时只跑一个任务。
@@ -100,7 +103,7 @@ SAPI 合成一句到 WAV 约 1.2 s；低于 `--min-score`（默认 85）会用 `
 半自动建议：在播放器里翻到某课时 → 点「跑当前组」→ 页面自动刷新、进度变 ✓。
 全自动：点「全部未完成」即可离开（服务端串行跑完所有 task + 纯内容；控制台窗口别关）。
 
-插件自检：`& $node scripts\test_extension.mjs`（headed Edge 加载插件 → 打开 utalk 首页 → 断言 `#utalk-panel` 注入成功）。注意 Edge/Chrome **headless 模式不加载扩展**，必须用 headed。
+插件自检：`& $node tools\test_extension.mjs`（headed Edge 加载插件 → 打开 utalk 首页 → 断言 `#utalk-panel` 注入成功）。注意 Edge/Chrome **headless 模式不加载扩展**，必须用 headed。
 
 ## 2.6 AI 兜底：只给"要自己组织答案"的题
 
@@ -131,7 +134,7 @@ $env:AUTOUTALK_AI_BASE='https://api.openai.com/v1'; $env:AUTOUTALK_AI_MODEL='gpt
 
 ## 2.7 语音合成：可换后端，可克隆音色
 
-朗读与 AI 生成出来的答案最终都要"变成人声"，这一步走 `scripts\tts_provider.mjs`，支持四类后端：
+朗读与 AI 生成出来的答案最终都要"变成人声"，这一步走 `src\tts_provider.mjs`，支持四类后端：
 
 | provider | 说明 | 需要 |
 |---|---|---|
@@ -144,7 +147,7 @@ $env:AUTOUTALK_AI_BASE='https://api.openai.com/v1'; $env:AUTOUTALK_AI_MODEL='gpt
 
 ```powershell
 # 1) 命令行
-node autorun.mjs --groups u3g82 --force --tts mimo `
+node src\autorun.mjs --groups u3g82 --force --tts mimo `
   --tts-clone "C:\samples\my-voice.wav"        # 克隆：自动用 mimo-v2.5-tts-voiceclone
 #   --tts-model mimo-v2.5-tts-voiceclone --tts-base https://api.xiaomimimo.com/v1 --tts-key sk-...
 
@@ -152,7 +155,7 @@ node autorun.mjs --groups u3g82 --force --tts mimo `
 $env:TTS_PROVIDER='mimo'; $env:AUTOUTALK_TTS_CLONE='C:\samples\me.wav'; $env:AUTOUTALK_TTS_KEY='sk-...'
 
 # 3) tts.json（Studio 顶部「语音合成」条保存的就是它）
-#    <env>\tts.json 或 utalk\tts.json，模板 utalk\tts.example.json
+#    <env>\tts.json 或 utalk\tts.json，模板 config\tts.example.json
 ```
 
 克隆要点（MiMo 官方协议）：
@@ -181,8 +184,8 @@ Studio 界面：顶部「语音合成」一行选 provider、填模型 / 音色�
 ## 4. 校验
 
 ```powershell
-& $node scripts\verify.mjs          # 全部课时组：task 看 state+avg，纯内容看 leaf pass/pass2；结尾打印 NOT DONE
-& $node scripts\log_summary.mjs utalk\autorun_full.log   # 从日志里按组抽结果
+& $node src\verify.mjs          # 全部课时组：task 看 state+avg，纯内容看 leaf pass/pass2；结尾打印 NOT DONE
+& $node tools\log_summary.mjs utalk\autorun_full.log   # 从日志里按组抽结果
 ```
 
 服务端真相：`GET /api/mobile/user_module/<cid>/<gid>/progress/v2/` → `data.state{state,score,score_avg}`；`GET /course/api/v2/course_progress/<cid>/<unit>/<openId>/default/` → `rt.leafs[<gid>].state{pass,pass2,perm}`。

@@ -1,0 +1,12 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { sapiWav, listVoices } from '../src/sapi_tts.mjs';
+import { ROOT } from '../src/paths.mjs';
+const text = process.argv[2] || 'Good morning. My name is Wang Hua. I am a freshman.';
+const voice = process.argv[3] || 'Microsoft Zira Desktop';
+console.log(listVoices());
+const t0 = Date.now();
+const keep = join(ROOT, 'tts', 'sapi_cli.wav');
+mkdirSync(join(ROOT, 'tts'), { recursive: true });
+const b = sapiWav(text, { voice, keepWav: keep });
+console.log('wav bytes', b.length, 'seconds', ((b.length - 44) / 32000).toFixed(2), 'ms', Date.now() - t0);

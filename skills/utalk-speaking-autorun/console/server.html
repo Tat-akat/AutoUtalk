@@ -1,0 +1,83 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Utalk 口语自动跑</title>
+<style>
+:root{color-scheme:dark}body{margin:0;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;background:#0f1116;color:#e6e8ee}
+header{display:flex;gap:12px;align-items:center;padding:14px 18px;border-bottom:1px solid #23262f;position:sticky;top:0;background:#0f1116}
+h1{font-size:15px;margin:0;font-weight:600}.dot{width:9px;height:9px;border-radius:50%;background:#3b3f4a}.dot.on{background:#39d98a}.dot.run{background:#ffb020}
+button{background:#20242e;color:#e6e8ee;border:1px solid #2c313d;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}
+button:hover{background:#2a2f3b}button:disabled{opacity:.45;cursor:default}
+button.primary{background:#2f6feb;border-color:#2f6feb}button.primary:hover{background:#3d7bf5}
+main{display:grid;grid-template-columns:1.1fr .9fr;gap:0;height:calc(100vh - 100px)}
+#list{overflow:auto;padding:12px 10px 40px}
+.unit{margin:14px 0 6px;color:#8b93a7;font-size:12px;letter-spacing:.04em}
+.g{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:8px}
+.g:hover{background:#171a21}
+.g .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:11px;padding:1px 6px;border-radius:5px;background:#23262f;color:#9aa3b5}
+.ok{color:#39d98a}.todo{color:#ffb020}
+#log{overflow:auto;padding:12px;border-left:1px solid #23262f;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;color:#b9c0cf}
+#aibar{display:flex;gap:8px;align-items:center;padding:8px 18px;border-bottom:1px solid #23262f;flex-wrap:wrap}
+#aibar input{background:#20242e;border:1px solid #2c313d;border-radius:8px;color:#e6e8ee;font:12px/1.4 inherit;padding:5px 9px;min-width:200px}
+</style>
+<header>
+  <span class="dot" id="dot"></span><h1>Utalk 口语自动跑</h1>
+  <button class="primary" onclick="runAll()">全部未完成</button>
+  <button onclick="runThis()">跑当前组</button>
+  <button onclick="runUnit()">跑当前章</button>
+  <span id="jobs" style="margin-left:auto;color:#8b93a7;font-size:12px"></span>
+</header>
+<div id="aibar">
+  <span class="tag">AI</span>
+  <input id="aiBase" placeholder="接口地址 例如 https://api.openai.com/v1">
+  <input id="aiModel" placeholder="模型 例如 gpt-4o-mini">
+  <input id="aiKey" type="password" placeholder="API Key（只存本机 ai.json）">
+  <button onclick="saveAI()">保存</button>
+  <span id="aiState" style="color:#8b93a7">—</span>
+</div>
+<main><div id="list">加载中…</div><div id="log"></div></main>
+<script>
+let groups=[];
+const q=new URLSearchParams(location.search);
+async function api(p,opt){const r=await fetch(p,opt);return r.json()}
+async function refresh(){
+  try{const d=await api('/api/groups');groups=d.groups;document.getElementById('dot').className='dot on';render()}
+  catch(e){document.getElementById('dot').className='dot';}
+  try{const s=await api('/api/run/status');document.getElementById('jobs').textContent=s.running?('运行中 '+s.target):'';document.getElementById('dot').className='dot '+(s.running?'run':'on')}catch{}
+}
+function render(){
+  const byUnit={};for(const g of groups){(byUnit[g.unit]=byUnit[g.unit]||[]).push(g)}
+  document.getElementById('list').innerHTML=Object.entries(byUnit).map(([u,gs])=>'<div class="unit">'+u+'</div>'+gs.map(g=>{
+    const done=g.tab==='task'?g.state===1:g.state===1;
+    return '<div class="g"><span class="'+ (done?'ok':'todo') +'">'+(done?'✓':'○')+'</span>'+
+    '<span class="nm">'+g.gid+' · '+g.name+'</span><span class="tag">'+g.tab+'</span>'+
+    (g.avg!=null?'<span class="tag">'+g.avg+'</span>':'')+
+    '<button onclick="runOne(\''+g.gid+'\')">跑</button></div>'}).join('')).join('');
+}
+function cur(){const m=location.hash.match(/courseware\/([^/]+)\/([^/]+)\/([^/]+)/);return m?{unit:m[1],node:m[2],gid:m[3]}:{}}
+function runOne(gid){post('/api/run',{groups:[gid],force:true})}
+function runThis(){const c=cur();if(!c.gid)return alert('请先在 Utalk 播放器里打开一个课时');post('/api/run',{groups:[c.gid],force:true})}
+function runUnit(){const c=cur();if(!c.unit)return alert('请先在 Utalk 播放器里打开一个课时');post('/api/run',{unit:c.unit})}
+function runAll(){post('/api/run',{all:true})}
+async function post(p,b){const d=await api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});if(d.error)alert(d.error);refresh()}
+const es=new EventSource('/api/events');
+es.onmessage=e=>{const el=document.getElementById('log');el.textContent+=JSON.parse(e.data)+'\n';el.scrollTop=el.scrollHeight};
+setInterval(refresh,4000);refresh();
+async function aiLoad(){
+  try{
+    const a=await api('/api/ai');
+    document.getElementById('aiBase').value=a.base||'';
+    document.getElementById('aiModel').value=a.model||'';
+    const k=document.getElementById('aiKey');k.value='';
+    k.placeholder=a.hasKey?('已保存 '+a.keyMask+'（留空不改）'):'API Key（只存本机 ai.json）';
+    const on=!!(a.hasKey&&a.base&&a.model);
+    const st=document.getElementById('aiState');
+    st.textContent=on?('已配置 · '+a.model):'未配置 · 陈述/互动题回退课程原文';
+    st.style.color=on?'#39d98a':'#ffb020';
+  }catch(e){}
+}
+async function saveAI(){
+  const b={base:document.getElementById('aiBase').value.trim(),model:document.getElementById('aiModel').value.trim(),key:document.getElementById('aiKey').value.trim()};
+  const d=await api('/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+  if(d.ok){document.getElementById('aiKey').value='';aiLoad()}else alert(d.error||'保存失败');
+}
+aiLoad();
+</script></html>

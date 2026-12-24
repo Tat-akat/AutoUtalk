@@ -11,22 +11,25 @@ utalk-speaking-autorun\
   README.md                # 本文件（人读的快速上手）
   start-console.bat        # 启动本地控制台（ASCII 名，避免编码问题）
   启动控制台.bat            # 同上，中文名
-  scripts\
-    server.mjs             # 本地控制台（零依赖 node:http，默认 8787）
-    studio.mjs             # 多环境版控制台（自带登录/环境管理/历史表）
+  src\                     # 主流程与模块
     autorun.mjs            # 主流程：解析目录 → 合成语音 → clio 评测 → 提交 → 打标记
     tts_eval.mjs           # TTS 合成 + 16k PCM 转换 + 推流评测（含缓存、低分重试）
+    tts_provider.mjs       # TTS 后端选择（sapi / mimo / openai / custom）
     sapi_tts.mjs           # Windows 内置语音（SAPI）封装
     clio_eval.mjs          # Unipus 语音评测 WebSocket 客户端
     utalk_api.mjs          # API 客户端（cookie、CSRF、AES 解密）
     ai.mjs                 # AI 兜底：陈述题/双人互动生成答案
     login.mjs              # 用浏览器 CDP 抓登录 cookie（一次性）
     verify.mjs             # 核对整门课是否全部通过
-    bsearch.mjs            # 在压缩 bundle 里按正则看上下文
-    log_summary.mjs        # 读 PowerShell 重定向日志（UTF-16LE 兼容）
-    test_extension.mjs     # 验浏览器插件是否注入成功
+    paths.mjs              # ROOT / DATA / SEED 路径约定
+  console\                 # 本地控制台
+    server.mjs + server.html   # 零依赖 node:http，默认 8787
+    studio.mjs + studio.html   # 多环境版控制台（自带登录/环境管理/历史表）
+  config\                  # 随包默认配置
     ai.example.json        # AI 配置模板（复制成 ai.json 再填 key）
-    mcq_answers.json       # 选择题答案缓存（首次提交后由服务端回传纠正）
+    tts.example.json       # 语音合成配置模板
+    mcq_answers.json       # 选择题答案种子（学到的答案写回数据目录）
+  tools\                   # 小工具：bsearch / log_summary / tts_test / sapi_test / test_extension
   extension\               # MV3 浏览器悬浮面板（遥控器，配合控制台）
   reference\protocol.md    # 接口/协议逆向笔记
   deploy\                  # 一键部署（Windows，自动准备 node + 浏览器 + 快捷方式）
@@ -38,7 +41,7 @@ utalk-speaking-autorun\
 2. 先登录，拿到 cookies：
 
    ```
-   node scripts\login.mjs --wait 300
+   node src\login.mjs --wait 300
    ```
 
    弹出浏览器 → 登录 Utalk → 脚本自动抓 cookie 写成 `cookies.json`。
@@ -47,15 +50,15 @@ utalk-speaking-autorun\
 3. 跑一门课：
 
    ```
-   node scripts\autorun.mjs --list                 # 看这门课有哪些任务组
-   node scripts\autorun.mjs --unit u3              # 跑第三章
-   node scripts\autorun.mjs                        # 全部未完成 + 标记纯内容课时
-   node scripts\verify.mjs                         # 核对：not done 应为 0
+   node src\autorun.mjs --list                 # 看这门课有哪些任务组
+   node src\autorun.mjs --unit u3              # 跑第三章
+   node src\autorun.mjs                        # 全部未完成 + 标记纯内容课时
+   node src\verify.mjs                         # 核对：not done 应为 0
    ```
 
 4. 想要界面：双击 `start-console.bat` → http://127.0.0.1:8787
-   （`cookies.json`、`catalog.json`、`mcq_answers.json` 要放在 `scripts\` 同目录，
-   或设置 `UTALK_HOME` 指向某个账号目录。）
+   （`cookies.json`、`catalog.json` 放在本目录；`mcq_answers.json` 没有就先用 `config\` 里的种子，
+   学到的答案写回本目录。或设置 `UTALK_HOME` 指向某个账号目录。）
 
 ## 常用参数
 
@@ -83,7 +86,7 @@ utalk-speaking-autorun\
 配置任选其一：
 
 ```
-scripts\ai.json                     # {"base":"https://api.openai.com/v1","model":"gpt-4o-mini","key":"sk-..."}
+ai.json（本目录）                # {"base":"https://api.openai.com/v1","model":"gpt-4o-mini","key":"sk-..."}
 AUTOUTALK_AI_BASE / _AI_KEY / _AI_MODEL   # 环境变量
 ```
 
@@ -103,8 +106,8 @@ AUTOUTALK_AI_BASE / _AI_KEY / _AI_MODEL   # 环境变量
 克隆音色（MiMo）：
 
 ```
-node scripts\tts_test.mjs "Hello, this is a cloned voice." mimo C:\samples\me.wav out.wav
-node scripts\autorun.mjs --tts mimo --tts-clone C:\samples\me.wav
+node tools\tts_test.mjs "Hello, this is a cloned voice." mimo C:\samples\me.wav out.wav
+node src\autorun.mjs --tts mimo --tts-clone C:\samples\me.wav
 ```
 
 - 样本 10–30 秒干净人声，mp3/wav，≤10 MB
@@ -117,7 +120,7 @@ node scripts\autorun.mjs --tts mimo --tts-clone C:\samples\me.wav
 
 ```
 set UTALK_HOME=C:\path\to\envs\账号A
-node scripts\autorun.mjs
+node src\autorun.mjs
 ```
 
 各环境互不影响，可并行（但同一账号请串行，避免触发限流）。

@@ -1,5 +1,5 @@
 // Utalk 口语自动作答 —— 播放器页悬浮面板（MV3 content script）
-// 依赖本地控制台：node server.mjs（默认 http://127.0.0.1:8787）
+// 依赖本地控制台：node console/server.mjs（默认 http://127.0.0.1:8787）
 (() => {
   const API = 'http://127.0.0.1:8787';
   if (window.__utalkPanel) return;
@@ -84,7 +84,7 @@
   async function poll() {
     let st;
     try { st = await j('/api/run/status'); }
-    catch { setDot(''); meta.textContent = '本地控制台未启动：先运行 utalk/server.mjs'; return; }
+    catch { setDot(''); meta.textContent = '本地控制台未启动：先运行 utalk\\console\\server.mjs'; return; }
     const ls = st.lines || [];
     if (ls.length) append(ls.slice(-60).join('\n'));
     if (st.running) {

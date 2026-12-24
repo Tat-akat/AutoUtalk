@@ -12,7 +12,8 @@ const SKIP = /^(sensorsdata|Hm_|HMACCOUNT|sajssdk|_um_)/i;
 const ANNOTATOR_SECRET = 'a824b379f126b8b7aa5e33dee83fb0a05aa7462c';
 
 // 平台 id 是 64 位整数，JSON.parse 会丢精度 → 先把长数字引成字符串
-export const parseBig = t => JSON.parse(t.replace(/("(?:id|instanceId|quesId)":\s*)(\d{15,})/g, '$1"$2"'));
+// classId / courseId / resourceId / strategyId 同样可能是 19 位整数（班级号），一并保护
+export const parseBig = t => JSON.parse(t.replace(/("(?:id|instanceId|quesId|classId|courseId|resourceId|strategyId)":\s*)(\d{15,})/g, '$1"$2"'));
 
 // 内容加密：AES-128-ECB，key = "1a2b3c4d" + k，零填充（与 Utalk 同一套）
 export function decrypt(content, k) {
@@ -73,7 +74,7 @@ export function ucHeaders(s) {
 async function req(base, p, { method = 'GET', body, headers }) {
   const r = await fetch(base + p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
-  let json = null; try { json = JSON.parse(text); } catch { }
+  let json = null; try { json = parseBig(text); } catch { }
   return { status: r.status, json, text };
 }
 export const uai = (s, p, o = {}) => req(UAI, p, { ...o, headers: uaiHeaders(s) });

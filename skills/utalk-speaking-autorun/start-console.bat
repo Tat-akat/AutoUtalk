@@ -12,5 +12,5 @@ if not defined NODE (
 )
 echo Console: http://127.0.0.1:8787   (close this window to stop)
 start "" http://127.0.0.1:8787
-"%NODE%" "%~dp0scripts\server.mjs" 8787
+"%NODE%" "%~dp0console\server.mjs" 8787
 pause

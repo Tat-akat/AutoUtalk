@@ -11,7 +11,8 @@
 //   node scripts/uc_video.mjs --view                # 顺带把文本 / 自评 / 讨论区这些「看过就算」的组也在播放器里打开一遍
 //   node scripts/uc_video.mjs --attach               # 复用已经在跑的调试浏览器（默认端口 9333）
 //
-// 选项：--rate 2  --unit <id 或名字正则>  --groups a,b  --limit N  --force  --dry  --view
+// 选项：--link <课程链接或教材名>  --pick <序号|instanceId>  --course <正则>（选哪本教材，默认沿用上次的选择 / 「视听说」）
+//       --rate 2  --unit <id 或名字正则>  --groups a,b  --limit N  --force  --dry  --view
 //       --port 9333  --home <目录>  --user <账号> --pass <密码>（播放器要过 SSO 登录时自动填）
 //       --timeout 900（每个视频最长秒数）  --view-timeout 120（文本 / 自评 / 讨论区每组最长秒数）
 //       --login-wait 180（等你手动登录的秒数）  --headless
@@ -21,6 +22,7 @@ import {
   loadSession, getUser, listCourses, unitStrategy, courseTree, flattenGroups, unitProgress,
 } from './uc_api.mjs';
 import { sleep, ensureBrowser, openPage, SSO_FILL } from './uc_browser.mjs';
+import { courseEntries, chooseTarget, saveSelection, describeEntries } from './uc_link.mjs';
 
 const args = process.argv.slice(2);
 const flag = n => args.includes(`--${n}`);
@@ -28,6 +30,9 @@ const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 && args[
 const HOME = path.resolve(opt('home', process.env.UC_HOME || path.join(os.homedir(), '.ucampus-autorun')));
 const PORT = opt('port', process.env.UC_CDP_PORT || '9333');
 const RATE = Number(opt('rate', 2));
+const LINK = opt('link', '');
+const PICK = opt('pick', '');
+const COURSE = opt('course', '');
 const UNIT_RE = opt('unit', '') ? new RegExp(opt('unit', ''), 'i') : null;
 const GROUPS = opt('groups', '') ? new Set(opt('groups', '').split(',').map(x => x.trim()).filter(Boolean)) : null;
 const LIMIT = Number(opt('limit', 0));
@@ -99,12 +104,22 @@ async function main() {
   const ui = await getUser(s);
   log(`账号：${ui ? `${ui.name} / ${ui.phone}` : '未知'}`);
   const courses = await listCourses(s);
-  const all = [];
-  for (const c of courses) for (const r of c.courseResourceList || []) all.push({ course: c, res: r });
-  const { course, res } = all.find(x => /视听说/.test(x.res.name)) || all[0];
+  const entries = courseEntries(courses);
+  const chosen = chooseTarget(entries, { link: LINK, pick: PICK, course: COURSE, home: HOME });
+  if (!chosen.entry) {
+    log(`${chosen.reason}：${LINK}`);
+    log('候选教材：');
+    log(describeEntries(chosen.candidates.length ? chosen.candidates : entries));
+    log('\n用 --pick <序号> 指定要用的教材。');
+    process.exit(2);
+  }
+  const e = chosen.entry;
+  const course = { name: e.courseName, classId: e.classId };
+  const res = { id: e.resId, strategyId: e.strategyId, instanceId: e.instanceId, name: e.book };
   const CID = res.instanceId;
-  const CLASS = course.classId || course.class_id || '';
-  log(`教材：${course.name} › ${res.name}`);
+  const CLASS = String(e.classId || '');
+  if (chosen.source === 'link' || chosen.source === 'pick' || chosen.source === 'course') saveSelection(HOME, e, { source: chosen.source, link: LINK || undefined });
+  log(`教材：${course.name} › ${res.name}（${chosen.reason}）`);
 
   const units = await unitStrategy(s, res);
   const groups = flattenGroups(await courseTree(s, CID));

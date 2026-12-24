@@ -50,10 +50,10 @@ pub struct Job {
     pub home: Option<PathBuf>,
 }
 
-/// Utalk 口语课：沿用原来的 autorun.mjs + UTALK_HOME
+/// Utalk 口语课：跑 src\autorun.mjs（UTALK_HOME 指向该账号环境）
 pub fn spawn(root: PathBuf, env: String, args: Vec<String>, runs: Runs) -> Result<(), String> {
     let dir = super::store::dir_of(&root, &env);
-    let script = root.join("autorun.mjs");
+    let script = root.join("src").join("autorun.mjs");
     if !script.exists() { return Err(format!("找不到 {}", script.display())); }
     let (cid, class_id) = super::course::course_of(&dir);
     let mut envs: Vec<(String, String)> = vec![

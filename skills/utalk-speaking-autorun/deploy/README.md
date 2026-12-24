@@ -6,35 +6,45 @@
 
 ```
 utalk\
-  autorun.mjs  tts_eval.mjs  sapi_tts.mjs  clio_eval.mjs  utalk_api.mjs  verify.mjs
-  server.mjs                  本地控制台（零依赖 node:http，127.0.0.1:8787）
-  login.mjs                   起浏览器 → 抓 cookie → 写 cookies.json
+  src\                        核心脚本
+    autorun.mjs               主流程：规划 → 合成 → 评测 → 提交 → 校验
+    utalk_api.mjs             HTTP 客户端、加密内容解密
+    tts_eval.mjs  tts_provider.mjs  sapi_tts.mjs  clio_eval.mjs  mimo_key.mjs
+    ai.mjs                    陈述题 / 双人互动的 AI 兜底
+    login.mjs                 起浏览器 → 抓 cookie → 写 cookies.json
+    verify.mjs                全课程核对
+  console\                    本地控制台
+    server.mjs  server.html   零依赖 node:http，127.0.0.1:8787
+    studio.mjs  studio.html   多环境版（Node 便携版）
+  config\                     随包默认配置
+    ai.example.json  tts.example.json  mcq_answers.json
   extension\                  浏览器插件（MV3）
     manifest.json  panel.js
-  部署\
+  deploy\
     deploy.ps1                部署脚本
     一键部署.bat               ← 双击这个
-    打开Utalk(带插件).bat      部署后生成
+  bin\                        可选：放 ffmpeg.exe
   cookies.json                登录态（约 7 天过期）
-  mcq_answers.json            选择题答案缓存（服务端回传的真值）
+  mcq_answers.json            选择题答案缓存（服务端回传的真值；没有就用 config\ 里的种子）
   envs\<环境名>\              多账号隔离：各自 cookies/results/history
+  打开Utalk(带插件).bat       部署后生成（不进仓库）
 ```
 
 ## 三步
 
-1. **双击 `部署\一键部署.bat`**
+1. **双击 `deploy\一键部署.bat`**
 
    它依次做：
    - 找 Node：`runtime\node.exe` → PATH 里的 `node` → 都没有就下载 v24.21.0 解压到 `runtime\`
-   - 检查 `cookies.json`：缺失或 `SSOExpireTime` 快到期就自动跑 `login.mjs --wait 300`
+   - 检查 `cookies.json`：缺失或 `SSOExpireTime` 快到期就自动跑 `src\login.mjs --wait 300`
      （弹出 Edge，你手动登录一次，脚本抓完 cookie 自动关窗）
-   - `Start-Process node server.mjs 8787`，轮询 `/api/health` 直到就绪
-   - 生成 `打开Utalk(带插件).bat`，并打印插件手动安装路径
+   - `Start-Process node console\server.mjs 8787`，轮询 `/api/health` 直到就绪
+   - 在 `utalk\` 下生成 `打开Utalk(带插件).bat`，并打印插件手动安装路径
 
 2. **登录**（如果上一步没自动弹窗）
 
    ```powershell
-   node login.mjs --wait 300
+   node utalk\src\login.mjs --wait 300
    ```
 
    只支持"人工过验证码、脚本抓 cookie"，不做验证码识别。
@@ -64,30 +74,30 @@ utalk\
 
 ```powershell
 # 账号 A 的目录
-utalk\envs\A\cookies.json          # 从主目录复制，或 UTALK_HOME 指过去后跑 login.mjs
+utalk\envs\A\cookies.json          # 从主目录复制，或 UTALK_HOME 指过去后跑 src\login.mjs
 utalk\envs\A\mcq_answers.json
 
 $env:UTALK_HOME="C:\path\to\utalk\envs\A"
-node utalk\autorun.mjs --unit u3 --force
+node utalk\src\autorun.mjs --unit u3 --force
 ```
 
-所有产物（`results\`、`run_report.json`、`catalog.json`）都落在 `UTALK_HOME` 里，两份互不覆盖。控制台 `server.mjs` 只服务主目录，多账号建议直接用方案 B，或者开两个端口跑两个 `server.mjs`（各带 `UTALK_HOME`）。
+所有产物（`results\`、`run_report.json`、`catalog.json`）都落在 `UTALK_HOME` 里，两份互不覆盖。控制台 `console\server.mjs` 只服务主目录，多账号建议直接用方案 B，或者开两个端口跑两个 `console\server.mjs`（各带 `UTALK_HOME`）。
 
 ## 常见问题
 
 | 现象 | 处理 |
 |---|---|
-| 全部组 401 / `code:6 没有权限` | cookie 过期 → 重新 `node login.mjs` |
-| 面板显示"本地控制台未启动" | `server.mjs` 没起，或端口不是 8787 |
+| 全部组 401 / `code:6 没有权限` | cookie 过期 → 重新 `node utalk\src\login.mjs` |
+| 面板显示"本地控制台未启动" | `console\server.mjs` 没起，或端口不是 8787 |
 | 面板不出现 | headless 不加载扩展；必须用 headed 浏览器，且页面是 `ucontent.unipus.cn` |
 | `ws error` / 立刻断连 | 该题送进去的 transcript 为空（题干只有图片时用 `analysis` 兜底，已在 autorun 里做） |
 | 分数低（<85） | 自动换 `rate=-2` 重试三档语音速度，取最高；仍低多半是句子太长被切成 `pred.score` |
-| 端口被占 | `node server.mjs 8788`，插件里改 `API` 常量或 `localStorage.utalkApi` |
+| 端口被占 | `node utalk\console\server.mjs 8788`，插件里改 `API` 常量或 `localStorage.utalkApi` |
 | 中文乱码 / 脚本报引号错 | .ps1 必须带 UTF-8 BOM（`[Text.UTF8Encoding]::new($true)`），PowerShell 5.1 按 ANSI 解析无 BOM 文件 |
 
 ## 依赖
 
 - Windows 10/11、Windows PowerShell 5.1（系统自带）
 - Node ≥ 18（部署脚本会自己装）
-- ffmpeg：默认 `C:\Users\Administrator\Tools\shotcut\ffmpeg.exe`，换机器改 `tts_eval.mjs` 顶部 `FFMPEG`
-- 系统语音：`Microsoft Zira Desktop`（en-US 女声，Win10/11 自带）；用 `node sapi_tts.mjs --list` 看本机有哪些
+- ffmpeg：把 `ffmpeg.exe` 放进 `utalk\bin\`，或设环境变量 `UTALK_FFMPEG`（Windows 自带的 SAPI 语音不需要 ffmpeg）
+- 系统语音：`Microsoft Zira Desktop`（en-US 女声，Win10/11 自带）；用 `node utalk\src\sapi_tts.mjs --list` 看本机有哪些

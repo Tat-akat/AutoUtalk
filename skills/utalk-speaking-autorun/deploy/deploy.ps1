@@ -63,8 +63,8 @@ if (Test-Path $ck) {
 }
 if ($needLogin -and -not $SkipLogin) {
   Say "需要登录：接下来会打开浏览器，请在其中登录 Utalk（登录完成脚本会自动抓取）…" 'Yellow'
-  & $node (Join-Path $Root 'login.mjs') --out $ck --profile (Join-Path $Root '.browser') --wait 300
-  if ($LASTEXITCODE -ne 0) { Say "登录未完成，先跳过；稍后可再运行 deploy.ps1 或 node login.mjs" 'Yellow' }
+  & $node (Join-Path $Root 'src\login.mjs') --out $ck --profile (Join-Path $Root '.browser') --wait 300
+  if ($LASTEXITCODE -ne 0) { Say "登录未完成，先跳过；稍后可再运行 deploy.ps1 或 node src\login.mjs" 'Yellow' }
 }
 
 # 3) 启动本地控制台
@@ -73,7 +73,7 @@ $alive = $false
 try { $h = Invoke-RestMethod $health -TimeoutSec 3; $alive = $h.ok } catch { }
 if (-not $alive) {
   Say "启动控制台 (端口 $Port) …" 'Yellow'
-  Start-Process -FilePath $node -ArgumentList @((Join-Path $Root 'server.mjs'), "$Port") -WorkingDirectory $Root -WindowStyle Hidden
+  Start-Process -FilePath $node -ArgumentList @((Join-Path $Root 'console\server.mjs'), "$Port") -WorkingDirectory $Root -WindowStyle Hidden
   for ($i = 0; $i -lt 40; $i++) {
     Start-Sleep -Milliseconds 500
     try { $h = Invoke-RestMethod $health -TimeoutSec 2; if ($h.ok) { $alive = $true; break } } catch { }

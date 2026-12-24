@@ -12,7 +12,7 @@
 
 | # | 形态 | 入口 | 适合 |
 |---|---|---|---|
-| **1** | **一键控制台 + 浏览器插件** | `utalk\部署\一键部署.bat` → `http://127.0.0.1:8787` | 想边看页面边点按钮 |
+| **1** | **一键控制台 + 浏览器插件** | `utalk\deploy\一键部署.bat` → `http://127.0.0.1:8787` | 想边看页面边点按钮 |
 | **2** | **AutoUtalk Studio（深度集成软件）** | [`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/latest) → `utalk-studio.exe`（2.3 MB 单文件，自带 Node） | 多账号、多环境、要界面和表格 |
 | **3** | **技能包 Skill** | [Tat-akat/Utalk-Leaner](https://github.com/Tat-akat/Utalk-Leaner) —— Utalk 学习工具，利用 AI 工具辅助英语学习 | 装进 agent 技能库，一句话跑完 |
 
@@ -20,7 +20,7 @@
 ## 下载
 
 - **Windows 免安装包（交付物 2 · Studio）**：[`AutoUtalk Studio.zip`](https://github.com/Tat-akat/AutoUtalk/releases/latest) —— 解压后双击 `Start Utalk Studio.bat`，自带 Node，无需安装
-- **控制台 + 插件（交付物 1）**：clone 仓库 → `utalk\部署\一键部署.bat`
+- **控制台 + 插件（交付物 1）**：clone 仓库 → `utalk\deploy\一键部署.bat`
 - **技能包（Skill）**：独立仓库 [`Tat-akat/Utalk-Leaner`](https://github.com/Tat-akat/Utalk-Leaner) —— Utalk 学习工具，利用 AI 工具辅助英语学习；clone 后把含 `SKILL.md` 的目录放进技能库即可
 - 源码：`git clone https://github.com/Tat-akat/AutoUtalk.git`
 > 仅用于自己的账号与自己已选课程的学习辅助。成绩由平台语音评测服务真实打分，不是伪造分数。
@@ -29,7 +29,7 @@
 
 ## 特性
 
-- **两个平台**：Utalk / 优学院口语课（合成人声 → 评测 → 提交）与 U校园视听说教程（先提交一次逼出正确答案 → 按答案重提 → 满分），Studio 顶栏一键切换
+- **两个平台**：Utalk / 优学院口语课（合成人声 → 评测 → 提交）与 U校园（先提交一次逼出正确答案 → 按答案重提 → 满分；**粘贴课程链接即可选教材、拉目录**），Studio 顶栏一键切换
 - **三类口语题全覆盖**
   - 短文朗读 / 逐句跟读 → 直接朗读原文（>15 词自动按段落型评测）
   - 个人陈述 → 题干 + 课程范文参考；只有图片时用该组自带范文
@@ -49,6 +49,20 @@
 ---
 
 ## 更新日志
+
+### v1.18.0
+
+- **新功能：U校园 粘贴课程链接选课 + 拉目录** —— Studio 的 U校园 面板新增「课程链接」输入框与教材下拉框：把课程管理页链接（`…/app/cmgt/course-management?tutorialName=教材名`）、播放器地址（`…/pc.html?cid=<班级号>#/<课程实例>/courseware/…`）或教材名粘进去点「按链接拉目录」，即可定位到账号下的具体教材并拉出单元 / 任务组目录
+  - 平台接口不认 `tutorialName`（带上参数返回结果一样），所以匹配在本地做：归一化（去空格、全角括号、版本与册次尾巴）后按「完全一致 > 包含 > 字符重合」打分；同分（一个系列多本）视为歧义，把候选列进下拉框让人挑；选中的教材记进 `<env>\ucampus\selection.json`，下次不带参数直接沿用
+  - 脚本侧：新增 `uc_link.mjs`（解析 + 匹配 + 选择记忆），`uc_run.mjs` / `uc_video.mjs` 新增 `--link` / `--pick` / `--courses` / `--clear-selection`；只贴链接、不带执行参数时只拉目录不做题
+  - Studio 侧：`GET /api/uc/plan` 支持 `link=` / `pick=`，新增 `GET /api/uc/courses`；跑课与看视频会把当前选中的教材一起带上
+  - 顺带修精度：`classId` / `courseId` / `resourceId` / `strategyId` 这些 19 位整数现在和 `id` 一样按字符串解析（`JSON.parse` 会丢精度）
+- **代码结构重排**（行为不变）
+  - `utalk/`：根目录只放运行时数据；代码进 `src/`（主流程与模块）、`console/`（Node 控制台，页面抽成同目录 `.html`）、`tools/`（小工具）、`tools/dev/`（开发期探测脚本）、`config/`（随包默认配置）、`deploy/`（原 `部署/`）；新增 `utalk/src/paths.mjs` 统一 `ROOT` / `DATA` / `SEED`
+  - `utalk-studio/src/`：`main.rs` 只剩启动、看门狗与分发；路由按域拆成 `routes/mod.rs`（环境 / 登录 / 运行 / 课程 / AI / 语音）、`routes/update.rs`（更新）、`routes/uc.rs`（U校园），响应小工具进 `http.rs`；页面从 `ui.rs` 抽到 `ui/index.html`（`include_str!` 嵌入）
+  - 修：`--min-score` 之前不生效（现在默认 85，0 关闭）；`sapi_tts --list` 等 CLI 守卫在 Windows 上永远不执行；`server.mjs` 的 `UTALK_HOME` 相对路径会被子进程解析成 `utalk\utalk\…`；`studio.mjs` 找不到 `cmd` 时会因未处理的 `error` 事件直接退出（新增 `--no-open`）
+- 打包脚本 `build.ps1` 按新布局组装（`src` / `console` / `config` / `extension` / `ucampus\scripts`），`-MingwDir` 自动识别 clang 或 gcc
+- 实测：链接选课全流程（精确名 / 系列名歧义 / 播放器链接 / 没匹配 / `--pick` / 记忆沿用）目录与改动前逐项一致；单组真实提交通过（待做 269 → 268）；Rust 端到端 `/api/uc/courses` + `/api/uc/plan?link=` 正常；13 项纯函数测试（`node --test "utalk/test/*.test.mjs"`）全过
 
 ### v1.17.3
 
@@ -286,11 +300,11 @@
 ### A. 控制台 + 浏览器插件（推荐先试这个）
 
 ```powershell
-# 1) 双击 utalk\部署\一键部署.bat（会自动找/下载 Node、检查 cookie、起服务、生成启动器）
+# 1) 双击 utalk\deploy\一键部署.bat（会自动找/下载 Node、检查 cookie、起服务、生成启动器）
 #    或手动：
 cd utalk
-node login.mjs          # 弹出浏览器 → 登录 → 关掉浏览器，cookie 落盘
-node server.mjs 8787    # 控制台
+node src\login.mjs            # 弹出浏览器 → 登录 → 关掉浏览器，cookie 落盘
+node console\server.mjs 8787  # 控制台
 ```
 
 - 打开 <http://127.0.0.1:8787>：左侧课时清单（✓/○、均分），顶部「跑当前章 / 全部未完成 / 停止」，右侧实时日志
@@ -319,11 +333,16 @@ dist-studio\Start Utalk Studio.bat        # 或 utalk-studio.exe --port 8790
 ### C. 只用 CLI
 
 ```powershell
-node utalk\autorun.mjs --list                    # 全部课时组清单
-node utalk\autorun.mjs --unit u3                 # 跑第二章
-node utalk\autorun.mjs --groups u5g42 --force    # 重做某一组
-node utalk\autorun.mjs                           # 全量（task + 纯内容）
-node utalk\verify.mjs                            # 逐组核对 state / score_avg
+node utalk\src\autorun.mjs --list                    # 全部课时组清单
+node utalk\src\autorun.mjs --unit u3                 # 跑第二章
+node utalk\src\autorun.mjs --groups u5g42 --force    # 重做某一组
+node utalk\src\autorun.mjs                           # 全量（task + 纯内容）
+node utalk\src\verify.mjs                            # 逐组核对 state / score_avg
+
+# U校园：粘贴课程链接 → 选课 + 打印目录（只贴链接不会做题）
+node utalk\ucampus\scripts\uc_run.mjs --link 'https://uai.unipus.cn/app/cmgt/course-management?tutorialName=新工科大学英语'
+node utalk\ucampus\scripts\uc_run.mjs --courses      # 账号下的课程教材清单（JSON）
+node utalk\ucampus\scripts\uc_run.mjs --all         # 把选中的那本教材里未完成的组做掉
 ```
 
 常用参数：`--dry --no-submit --no-tts --force --pure-only --no-pure --tts sapi|mimo --voice "Microsoft Zira Desktop" --rate 0 --role A|B --min-score 85 --no-ai --ai-model --ai-base`
@@ -411,24 +430,27 @@ flowchart LR
 ## 目录结构
 
 ```
-utalk/                     # 内核（Node，零第三方依赖）
-  autorun.mjs              # 主流程：规划 → 合成 → 评测 → 提交 → 校验
-  ai.mjs                   # 只会"写字"的题：个人陈述 / 双人互动
-  tts_eval.mjs             # TTS → 16k PCM → 评测，含缓存与低分重试
-  sapi_tts.mjs             # Windows SAPI 合成（离线）
-  clio_eval.mjs            # 语音评测 WebSocket 客户端
-  utalk_api.mjs            # HTTP 客户端、加密内容解密
-  login.mjs                # CDP 抓 cookie（Edge / Chrome）
-  server.mjs               # 控制台（HTTP + SSE）
-  studio.mjs               # 控制台的 Node 便携版（多环境 UI）
-  verify.mjs               # 全课程核对
+utalk/                     # 内核（Node，零第三方依赖）；根目录只放运行时数据
+  src/                     # 主流程与模块：autorun（规划 → 合成 → 评测 → 提交 → 校验）、ai、tts_eval、
+                           #   tts_provider、sapi_tts、clio_eval、utalk_api、login、verify、paths
+  console/                 # Node 控制台：server.mjs + server.html、studio.mjs + studio.html（多环境 UI）
+  config/                  # 随包默认配置：ai.example.json / tts.example.json / mcq_answers.json（种子）
+  tools/                   # 小工具：bsearch / log_summary / tts_test / sapi_test / test_extension
+  tools/dev/               # 开发期探测脚本（api_probe / cdp_* / probe_* / survey …），排错时用
   extension/               # MV3 悬浮面板插件
+  ucampus/scripts/         # U校园：uc_login / uc_run / uc_video / uc_link（链接选课）/ uc_api / uc_browser
+  deploy/                  # 一键部署（deploy.ps1 + 一键部署.bat）
+  test/                    # 纯函数测试：node --test "utalk/test/*.test.mjs"
   envs/<env>/              # 每个账号：cookies / ai.json / results / catalog / mcq / history
 utalk-studio/              # Rust 版（单 exe，前端内嵌单页）
-  src/{main,ui,store,runner,browser,course}.rs
+  src/main.rs              # 启动、看门狗、请求分发
+  src/routes/{mod,update,uc}.rs   # 按域拆开的路由（核心 / 更新 / U校园）
+  src/http.rs              # 响应 / CORS / 请求体 / URL 解码
+  src/ui/index.html        # 单页 UI（include_str! 嵌入）
+  src/{store,runner,browser,course}.rs
   build.ps1                # 一键构建 + 组装 dist-studio
 dist-studio/               # 构建产物：exe + utalk 脚本 + 内置 node.exe
-skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + scripts/ + reference/ + extension/
+skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + src/ + console/ + reference/ + extension/
 ```
 
 ---
@@ -442,9 +464,9 @@ skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + scr
 - clone：`git clone https://github.com/Tat-akat/Utalk-Leaner.git`
 - 装法一（技能管理器）：把含 `SKILL.md` 的目录拷到 `~/.dsh/skill-manager/library/utalk-speaking-autorun/`，再在工作区启用
 - 装法二（zip）：把该目录打包后用 `skill_manager_import("…\utalk-speaking-autorun.zip")`
-- 装法三（脚本直接用）：`node scripts/autorun.mjs --all`
+- 装法三（脚本直接用）：`node src/autorun.mjs --all`
 
-技能里的 `scripts/` 与 `utalk/` 是同一份代码；`SKILL.md` 里额外写了接口要点与踩坑记录，方便 agent 自己排错。
+技能里的 `src/`、`console/` 与 `utalk/` 是同一份代码；`SKILL.md` 里额外写了接口要点与踩坑记录，方便 agent 自己排错。
 
 ---
 
@@ -457,18 +479,19 @@ skills/utalk-speaking-autorun/   # 技能包（给 agent 用）：SKILL.md + scr
 winget install Rustlang.Rustup
 rustup toolchain install stable-x86_64-pc-windows-gnu
 
-# 2) 装 LLVM-MinGW（含 x86_64-w64-mingw32-clang）
-#    https://github.com/mstorsjo/llvm-mingw/releases
+# 2) 侧载一份 mingw-w64：MSYS2 便携包（gcc）或 llvm-mingw（clang）都行，
+#    build.ps1 会按目录里实际有的编译器自动选 x86_64-w64-mingw32-gcc / -clang
+#    MSYS2 镜像：https://mirrors.tuna.tsinghua.edu.cn/msys2/mingw/mingw64/
 
 # 3) 构建（脚本会自动检测 cargo，缺了就下载 rustup-init）
 cd utalk-studio
 .\build.ps1 -Toolchain stable-x86_64-pc-windows-gnu `
-            -MingwDir C:\Tools\llvm-mingw\llvm-mingw-20261117-ucrt-x86_64\bin
+            -MingwDir C:\Tools\msys-root\mingw64\bin
 ```
 
-产物在 `dist-studio\`：exe 2.2 MB（静态 CRT，无 DLL 依赖）+ `utalk\` 脚本 + `runtime\node.exe`。
+产物在 `dist-studio\`：exe 约 2.5 MB（静态 CRT，无 DLL 依赖）+ `utalk\` 脚本 + `runtime\node.exe`。
 
-> LLVM-MinGW 的 sysroot 没有 libgcc，需要把 `libunwind.a` 复制成 `libgcc.a` / `libgcc_eh.a`，否则链接报 `unable to find library -lgcc_eh`。
+> 用 MSYS2 的 mingw-w64 时，除了 gcc / binutils / crt / headers，还要把拆分出来的运行时库一起放好（`libgcc`、`libstdc++`、`cc-libs`、`libwinpthread-git`、`libatomic`、`libgomp`、`libquadmath`、`gettext-runtime`），否则编出来的 exe 会缺 `libgcc_s_seh-1.dll` / `libintl-8.dll`。
 
 ---
 

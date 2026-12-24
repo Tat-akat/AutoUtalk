@@ -8,10 +8,13 @@
 ```
 dist-studio\
   utalk-studio.exe            本程序（Rust，静态链接，无运行时依赖）
-  启动 Utalk Studio.bat
+  Start Utalk Studio.bat
   utalk\
-    autorun.mjs  tts_eval.mjs  sapi_tts.mjs  clio_eval.mjs  utalk_api.mjs  mimo_key.mjs
-    catalog.json  mcq_answers.json  extension\
+    src\                      主流程与模块（autorun / tts_eval / sapi_tts / clio_eval / utalk_api / login / verify …）
+    console\                  Node 版控制台（server / studio + 页面）
+    config\                   随包默认配置（ai / tts 示例、mcq_answers.json 种子）
+    extension\                浏览器插件
+    ucampus\scripts\          U校园 脚本（uc_login / uc_run / uc_video / uc_link …）
     runtime\node.exe          ← 内置 Node，目标机不需要装任何东西
     envs\
       accountA\{ config.json cookies.json mcq_answers.json history.jsonl results\ .browser\ }
@@ -20,7 +23,7 @@ dist-studio\
 
 ## 一次点击
 
-`启动 Utalk Studio.bat` → 起本地服务 → 自动打开浏览器到 `http://127.0.0.1:8790`：
+`Start Utalk Studio.bat` → 起本地服务 → 自动打开浏览器到 `http://127.0.0.1:8790`：
 
 - **账号（环境）**：右上角下拉切换，`＋ 新环境` 新建一个完全隔离的目录
 - **登录 / 重登**：点一下，程序给你开一个**只属于这个环境**的浏览器 profile（`envs\<id>\.browser`，cookie/session 互不串），你手动登录，程序用 CDP 抓到 cookie、自签 `jwtToke`、换出 `openId/userId`，写进 `envs\<id>\cookies.json`，然后自己把浏览器关掉
@@ -35,8 +38,10 @@ dist-studio\
 ## 命令行 / 环境变量
 
 ```
-utalk-studio.exe --port 8790
+utalk-studio.exe --port 8790 [--no-open]
 ```
+
+`--no-open`：不自动弹浏览器、也不起「15 秒没请求就再弹一次」的看门狗（脚本 / 冒烟测试用）。
 
 | 变量 | 作用 | 默认 |
 |---|---|---|
@@ -56,6 +61,7 @@ utalk-studio.exe --port 8790
 | 步骤 | 界面动作 | 做什么 |
 |---|---|---|
 | 登录 | 填账号密码点「登录 U校园」，或留空手点、在弹出的浏览器里登录 | 起一个只属于当前账号的浏览器窗口，登录完成后自动把会话存进当前账号 |
+| 选教材 | 粘贴课程链接点「按链接拉目录」，或在下拉框里挑 | 按链接里的教材名（tutorialName）/ 班级号（cid）/ 课程实例（播放器地址 #/ 后那段）定位到账号下的具体教材；匹配到多本或没匹配上时把候选列进下拉框；选中的会记住（`<env>\ucampus\selection.json`），下次不带参数直接沿用 |
 | 拉目录 | 「拉取课程目录」 | 拉课程树与各单元进度，左栏按「单元 → 任务组」列出，已完成的打 ✓ |
 | 开跑 | 「跑完所有未完成 / 只跑这一组 / 跑这一单元」 | 客观题先提交一次逼出正确答案，再按答案重提拿满分；主观题抄解析里的范文；讨论区发一条短评；口语与上传题只标记完成 |
 | 看视频 | 「看视频（自动倍速）」+ 倍速输入框 | 视频组不能靠接口标记：打开播放器、注入倍速脚本把视频自动播完，播完平台自己标记已完成。首次会先过一次 SSO 登录（密码登录无验证码，填了账号密码就自动登） |
@@ -81,15 +87,15 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```powershell
 # 1) rustup 装两个 toolchain：默认 msvc + gnu（gnu 用作构建宿主，避免 link.exe）
 rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
-# 2) 侧载 LLVM-MinGW（https://github.com/mstorsjo/llvm-mingw/releases，ucrt-x86_64 zip）
-# 3) 它的 sysroot 里没有 libgcc/libgcc_eh，rustc 会找；用 libunwind 顶上：
-Copy-Item <mingw>\x86_64-w64-mingw32\lib\libunwind.a <mingw>\x86_64-w64-mingw32\lib\libgcc.a
-Copy-Item <mingw>\x86_64-w64-mingw32\lib\libunwind.a <mingw>\x86_64-w64-mingw32\lib\libgcc_eh.a
-# 4) 编 + 打包
+# 2) 侧载一份 mingw-w64：MSYS2 便携包（gcc）或 llvm-mingw（clang）都行
+#    MSYS2 镜像：https://mirrors.tuna.tsinghua.edu.cn/msys2/mingw/mingw64/
+#    用 MSYS2 时要把拆分出来的运行时库一起放好（libgcc / libstdc++ / cc-libs /
+#    libwinpthread-git / libatomic / libgomp / libquadmath / gettext-runtime）
+# 3) 编 + 打包（脚本按 -MingwDir 里实际有的编译器自动选 gcc 或 clang）
 .\build.ps1 -Toolchain stable-x86_64-pc-windows-gnu -MingwDir "<mingw>\bin"
 ```
 
-脚本内部会设 `CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-clang`、`AR=llvm-ar`、`RUSTFLAGS=-C target-feature=+crt-static`（静态 CRT，拷到别的机器不用带 DLL）。
+脚本内部会设 `CC_x86_64_pc_windows_gnu`（`x86_64-w64-mingw32-gcc` 或 `-clang`）、`AR`（`ar` 或 `llvm-ar`）、`RUSTFLAGS=-C target-feature=+crt-static`（静态 CRT，拷到别的机器不用带 DLL）。
 crates 慢的话在 `%USERPROFILE%\.cargo\config.toml` 加 rsproxy 镜像：
 
 ```toml
@@ -127,5 +133,5 @@ registry = "sparse+https://rsproxy.cn/index/"
 | 打开页面空白 | 端口被占：`--port 8791` |
 | 点登录没反应 | 系统里没有 Edge/Chrome；装一个，或设 `UTALK_BROWSER_ENGINE=lightpanda` |
 | 登录后仍 401 | 登录超时（默认 300 s）没抓到 `jwt`；在弹窗里刷新一次 Utalk 首页 |
-| 跑起来立刻 `[exit 1]` | 看日志首行：多半是 `utalk\autorun.mjs` 不在，或 `runtime\node.exe` 缺失 |
+| 跑起来立刻 `[exit 1]` | 看日志首行：多半是 `utalk\src\autorun.mjs` 不在，或 `runtime\node.exe` 缺失 |
 | 得分不出现 | 该组未通过（`state != 1`），日志里有 `passed=false` 与服务端原因 |

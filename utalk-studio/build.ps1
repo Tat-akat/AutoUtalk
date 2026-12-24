@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Studio = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Root = Split-Path -Parent $Studio          # folder that contains utalk\ and utalk-studio\
+$Root = Split-Path -Parent $Studio          # folder that contains utalk\ and utalk-studio
 if (-not $Out) { $Out = Join-Path $Root "dist-studio" }
 
 function Find-Cargo {
@@ -39,21 +39,32 @@ Write-Host "[2/4] cargo build --release (first run downloads crates, be patient)
 $cargoArgs = @("build", "--release")
 $cargoExe = $cargo
 if ($Toolchain) {
-  # e.g. -Toolchain stable-x86_64-pc-windows-gnu -MingwDir "C:\Tools\llvm-mingw\...\bin"
-  # 侧载的 mingw 需要 libgcc/libgcc_eh，见 README「没有 MSVC 时怎么编」
+  # e.g. -Toolchain stable-x86_64-pc-windows-gnu -MingwDir "C:\Tools\msys-root\mingw64\bin"
+  # A side-loaded mingw needs libgcc/libstdc++ on PATH; see README "no MSVC" section.
   $cargoExe = Join-Path (Split-Path $cargo) "cargo.exe"
   $cargoArgs = @("+$Toolchain") + $cargoArgs
   if ($MingwDir) {
     $env:PATH = "$MingwDir;$env:PATH"
-    $env:CC_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-clang"
-    $env:AR_x86_64_pc_windows_gnu = "llvm-ar"
+    # llvm-mingw ships clang; MSYS2 mingw-w64 ships gcc. Use whichever is there.
+    if (Test-Path (Join-Path $MingwDir "x86_64-w64-mingw32-clang.cmd")) {
+      $env:CC_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-clang"
+      $env:AR_x86_64_pc_windows_gnu = "llvm-ar"
+    } else {
+      $env:CC_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-gcc"
+      $env:AR_x86_64_pc_windows_gnu = "ar"
+    }
     $env:RUSTFLAGS = "-C target-feature=+crt-static"
+    Write-Host "    mingw: $MingwDir (cc=$env:CC_x86_64_pc_windows_gnu)"
   }
 }
 Push-Location $Studio
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"   # cargo prints warnings on stderr; Stop would abort the script
 & $cargoExe @cargoArgs
-if ($LASTEXITCODE -ne 0) { Pop-Location; throw "cargo build failed" }
+$buildCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
 Pop-Location
+if ($buildCode -ne 0) { throw "cargo build failed" }
 
 $exe = Join-Path $Studio "target\release\utalk-studio.exe"
 if (-not (Test-Path $exe)) { throw "missing $exe" }
@@ -63,30 +74,27 @@ Write-Host "[4/4] assembling $Out"
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Copy-Item $exe (Join-Path $Out "utalk-studio.exe") -Force
 
-# node scripts the binary drives (autorun.mjs and friends)
+# node side the binary drives:
+#   src        main flow (autorun.mjs) and its modules
+#   console    Node-only console pages (server / studio)
+#   config     bundled default configs (ai / tts examples, mcq seed)
+#   extension  browser extension
 $dstUtalk = Join-Path $Out "utalk"
 New-Item -ItemType Directory -Force -Path $dstUtalk | Out-Null
-$keep = @(
-  "autorun.mjs", "tts_eval.mjs", "tts_provider.mjs", "sapi_tts.mjs", "clio_eval.mjs", "utalk_api.mjs", "login.mjs", "studio.mjs",
-  "mimo_key.mjs", "verify.mjs", "catalog.json", "mcq_answers.json", "server.mjs", "ai.mjs", "ai.example.json",
-  "tts.example.json", "test_extension.mjs"
-)
-foreach ($f in $keep) {
-  $src = Join-Path $Root "utalk\$f"
-  if (Test-Path $src) { Copy-Item $src (Join-Path $dstUtalk $f) -Force }
-}
-New-Item -ItemType Directory -Force -Path (Join-Path $dstUtalk "extension") | Out-Null
-foreach ($f in @("manifest.json", "panel.js")) {
-  $src = Join-Path $Root "utalk\extension\$f"
-  if (Test-Path $src) { Copy-Item $src (Join-Path $dstUtalk "extension\$f") -Force }
+foreach ($dir in @("src", "console", "config", "extension")) {
+  $srcDir = Join-Path $Root "utalk\$dir"
+  if (-not (Test-Path $srcDir)) { continue }
+  $dstDir = Join-Path $dstUtalk $dir
+  New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+  Get-ChildItem -File -Path $srcDir | ForEach-Object { Copy-Item $_.FullName (Join-Path $dstDir $_.Name) -Force }
 }
 
-# U校园（视听说教程）脚本：Studio 的「U校园」平台靠它登录 / 拉目录 / 做题
+# Ucampus scripts: the "Ucampus" platform logs in / resolves the pasted course link / pulls the catalog / answers
 $srcUc = Join-Path $Root "utalk\ucampus\scripts"
 if (Test-Path $srcUc) {
   $dstUc = Join-Path $dstUtalk "ucampus\scripts"
   New-Item -ItemType Directory -Force -Path $dstUc | Out-Null
-  foreach ($f in @("uc_api.mjs", "uc_browser.mjs", "uc_login.mjs", "uc_run.mjs", "uc_video.mjs")) {
+  foreach ($f in @("uc_api.mjs", "uc_browser.mjs", "uc_link.mjs", "uc_login.mjs", "uc_run.mjs", "uc_video.mjs")) {
     $src = Join-Path $srcUc $f
     if (Test-Path $src) { Copy-Item $src (Join-Path $dstUc $f) -Force }
   }
