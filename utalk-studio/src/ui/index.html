@@ -1016,6 +1016,7 @@ async function ucPlan(force,mode){
       if(r.courses)ucCoursesFill(r.courses);
       $('ucLoginMsg').textContent=r.selection?('已选中《'+r.book+'》（'+r.selection.reason+'）'):'';
       $('ucLoginMsg').style.color='#1f6b46';
+      if(r.unsupported){$('ucLoginMsg').textContent='⚠️ 《'+r.book+'》是 ipublish 教程（course-v3）：目录能看，做题引擎暂不支持，请换一本 course-v2 的教材';$('ucLoginMsg').style.color='#b02a15'}
     }else{
       $('ucLoginMsg').textContent=r.error||'拉目录失败';$('ucLoginMsg').style.color='#b02a15';
       if(r.candidates)ucCoursesFill(r.candidates,(r.error||'')+'：在右边下拉框里选一本');

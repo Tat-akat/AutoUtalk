@@ -211,6 +211,10 @@ async function main() {
   const course = { id: e.courseId, name: e.courseName, classId: e.classId, className: e.className };
   const res = { id: e.resId, strategyId: e.strategyId, instanceId: e.instanceId, name: e.book };
   const CID = res.instanceId;
+  // ipublish 教程（course-v3，如「新工科大学英语」）：做题界面和提交都在 ipub.unipus.cn 的 reader 应用里（请求带签名），
+  // ucontent 的提交接口对它返回 110004「教程类型异常」，标记已学也不生效 —— 直接拦下，别刷一屏失败
+  const UNSUPPORTED = /^course-v3:/.test(CID) && !flag('allow-unsupported');
+  if (UNSUPPORTED) log(`⚠️ 《${res.name}》是 ipublish 教程（course-v3），当前做题引擎不支持：提交会报「教程类型异常」，标记已学也不生效。目录可以正常拉；做题请先换一本 course-v2 的教材，或加 --allow-unsupported 强行试。`);
   if (chosen.source === 'link' || chosen.source === 'pick' || chosen.source === 'course') saveSelection(HOME, e, { source: chosen.source, link: LINK || undefined });
   log(`教材：${course.name} › ${res.name}（${chosen.reason}）`);
 
@@ -247,6 +251,7 @@ async function main() {
       course: course.name, book: res.name, courseInstanceId: CID,
       classId: e.classId, courseId: e.courseId, resourceId: e.resourceId, strategyId: e.strategyId,
       selection: { source: chosen.source, reason: chosen.reason, link: LINK || null },
+      unsupported: UNSUPPORTED, warning: UNSUPPORTED ? 'ipublish 教程（course-v3）：目录可以拉，做题引擎不支持' : null,
       courses: entries.map(x => ({ ...x, selected: x.instanceId === CID })),
       total: groups.length, todo: groups.filter(g => !done(g)).length,
       stats: Object.entries(stat).map(([k, v]) => ({ type: k, ...v })).sort((a, b) => b.total - a.total),
@@ -326,6 +331,7 @@ async function main() {
     if (flag('list') && !DRY) return;
   }
   if (DRY || !plan.length) return;
+  if (UNSUPPORTED) { log('ipublish 教程（course-v3）不支持做题，已停止（加 --allow-unsupported 可强行试）。'); process.exit(2); }
 
   fs.mkdirSync(OUT, { recursive: true });
   const results = [];

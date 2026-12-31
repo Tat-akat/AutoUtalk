@@ -117,6 +117,10 @@ async function main() {
   const course = { name: e.courseName, classId: e.classId };
   const res = { id: e.resId, strategyId: e.strategyId, instanceId: e.instanceId, name: e.book };
   const CID = res.instanceId;
+  if (/^course-v3:/.test(CID) && !flag('allow-unsupported')) {
+    log(`⚠️ 《${res.name}》是 ipublish 教程（course-v3）：播放器、进度与提交接口都和 v2 教程不同，当前不支持自动看视频。`);
+    process.exit(2);
+  }
   const CLASS = String(e.classId || '');
   if (chosen.source === 'link' || chosen.source === 'pick' || chosen.source === 'course') saveSelection(HOME, e, { source: chosen.source, link: LINK || undefined });
   log(`教材：${course.name} › ${res.name}（${chosen.reason}）`);

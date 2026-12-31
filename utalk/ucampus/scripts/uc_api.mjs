@@ -130,7 +130,7 @@ export async function revealedAnswers(s, cid, gid) {
 }
 export async function submitGroup(s, cid, gid, body) {
   const r = await ucontent(s, '/course/api/v3/newExploration/submit', { method: 'POST', body: { ...body, groupId: gid, courseId: cid, openId: s.openId, version: 'default' } });
-  if (!r.json || r.json.code !== 0) throw new Error(`提交失败 ${gid}：${r.text.slice(0, 240)}`);
+  if (!r.json || r.json.code !== 0) throw new Error(`提交失败 ${gid}（HTTP ${r.status}）：${(r.text || '').slice(0, 240)}`);
   return r.json.data;
 }
 export async function markGroup(s, cid, gid) {
